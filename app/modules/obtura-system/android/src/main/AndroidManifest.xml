@@ -1,0 +1,86 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+  xmlns:tools="http://schemas.android.com/tools">
+
+  <uses-permission android:name="android.permission.INTERNET" />
+  <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+  <uses-permission android:name="android.permission.VIBRATE" />
+  <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+
+  <queries>
+    <intent>
+      <action android:name="android.media.action.IMAGE_CAPTURE" />
+    </intent>
+    <intent>
+      <action android:name="android.media.action.STILL_IMAGE_CAMERA" />
+    </intent>
+    <package android:name="org.selfstream.lobby" />
+    <package android:name="com.google.android.apps.photos" />
+  </queries>
+
+  <application>
+    <!-- 1. Home Screen Widget: Quick Shoot 4x2 -->
+    <receiver
+      android:name="expo.modules.obturasystem.ObturaQuickShootWidget"
+      android:label="@string/obtura_widget_quick_shoot_label"
+      android:exported="true">
+      <intent-filter>
+        <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+        <action android:name="org.selfstream.obtura.ACTION_REFRESH_WIDGETS" />
+      </intent-filter>
+      <meta-data
+        android:name="android.appwidget.provider"
+        android:resource="@xml/obtura_widget_quick_shoot_info" />
+    </receiver>
+
+    <!-- 2. Home Screen Widget: Mission & Light 4x2 -->
+    <receiver
+      android:name="expo.modules.obturasystem.ObturaMissionLightWidget"
+      android:label="@string/obtura_widget_mission_light_label"
+      android:exported="true">
+      <intent-filter>
+        <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+        <action android:name="org.selfstream.obtura.ACTION_REFRESH_WIDGETS" />
+      </intent-filter>
+      <meta-data
+        android:name="android.appwidget.provider"
+        android:resource="@xml/obtura_widget_mission_light_info" />
+    </receiver>
+
+    <!-- 3. Home Screen Widget: Compact Street Shutter 2x1 -->
+    <receiver
+      android:name="expo.modules.obturasystem.ObturaCompactShutterWidget"
+      android:label="@string/obtura_widget_compact_shutter_label"
+      android:exported="true">
+      <intent-filter>
+        <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+        <action android:name="org.selfstream.obtura.ACTION_REFRESH_WIDGETS" />
+      </intent-filter>
+      <meta-data
+        android:name="android.appwidget.provider"
+        android:resource="@xml/obtura_widget_compact_shutter_info" />
+    </receiver>
+
+    <!-- Android Quick Settings Tile ("Obtura Snap") -->
+    <service
+      android:name="expo.modules.obturasystem.ObturaQuickTileService"
+      android:label="@string/obtura_tile_label"
+      android:icon="@drawable/ic_obtura_tile"
+      android:permission="android.permission.BIND_QUICK_SETTINGS_TILE"
+      android:exported="true">
+      <intent-filter>
+        <action android:name="android.service.quicksettings.action.QS_TILE" />
+      </intent-filter>
+      <meta-data
+        android:name="android.service.quicksettings.ACTIVE_TILE"
+        android:value="false" />
+    </service>
+
+    <!-- WorkManager Foreground Service Type for Android 14/15 Tailscale Sync -->
+    <service
+      android:name="androidx.work.impl.foreground.SystemForegroundService"
+      android:foregroundServiceType="dataSync"
+      tools:node="merge" />
+  </application>
+</manifest>

@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <!-- App Widgets -->
+  <string name="obtura_widget_quick_shoot_label">Obtura · Disparo Rápido (4×2)</string>
+  <string name="obtura_widget_quick_shoot_desc">Atalhos diretos para Rua Snap, Noite SP, Dual-Cam e RAW+JPG com status Tailscale.</string>
+
+  <string name="obtura_widget_mission_light_label">Obtura · Luz &amp; Missão (4×2)</string>
+  <string name="obtura_widget_mission_light_desc">Janela de Golden/Blue Hour de São Paulo e missão ativa da academia.</string>
+
+  <string name="obtura_widget_compact_shutter_label">Obtura · Obturador Rua (2×1)</string>
+  <string name="obtura_widget_compact_shutter_desc">Acesso ultrarrápido com uma mão para fotografia de rua e bike.</string>
+
+  <!-- Quick Shoot Widget Labels -->
+  <string name="obtura_widget_brand">OBTURA</string>
+  <string name="obtura_widget_btn_street">Rua Snap</string>
+  <string name="obtura_widget_btn_street_sub">2.5m · 1/500</string>
+  <string name="obtura_widget_btn_night">Noite SP</string>
+  <string name="obtura_widget_btn_night_sub">800T · 3200K</string>
+  <string name="obtura_widget_btn_dual">Dual-Cam</string>
+  <string name="obtura_widget_btn_dual_sub">24mm + 69mm</string>
+  <string name="obtura_widget_btn_raw">RAW+JPG</string>
+  <string name="obtura_widget_btn_raw_sub">DNG 12-bit</string>
+  <string name="obtura_widget_open_mission">Abrir Missão no Visor</string>
+  <string name="obtura_widget_compact_title">RUA SNAP</string>
+  <string name="obtura_widget_compact_sub">2.5m · Saque 1-mão</string>
+
+  <!-- Quick Settings Tile -->
+  <string name="obtura_tile_label">Obtura Snap</string>
+  <string name="obtura_tile_subtitle">Rua 2.5m · 1/500s</string>
+
+  <!-- Android Static App Shortcuts -->
+  <string name="obtura_shortcut_street_short">Rua Snap 2.5m</string>
+  <string name="obtura_shortcut_street_long">Abrir Visor · Rua Snap 2.5m</string>
+  <string name="obtura_shortcut_night_short">Noite SP 800T</string>
+  <string name="obtura_shortcut_night_long">Abrir Visor · Noite SP 800T</string>
+  <string name="obtura_shortcut_dual_short">Dual-Cam Paralela</string>
+  <string name="obtura_shortcut_dual_long">Abrir Visor · Dual-Cam Paralela</string>
+  <string name="obtura_shortcut_raw_short">RAW DNG Pro</string>
+  <string name="obtura_shortcut_raw_long">Abrir Visor · RAW DNG Pro</string>
+
+  <!-- Background Tailscale Sync Notification -->
+  <string name="obtura_sync_channel_name">Sincronização Homelab (Tailscale)</string>
+  <string name="obtura_sync_channel_desc">Envio em segundo plano de fotos RAW DNG e JPEG para o Homelab via Tailscale ou Headscale.</string>
+  <string name="obtura_sync_notif_title">Obtura · Sincronizando com Homelab</string>
+  <string name="obtura_sync_notif_progress">Enviando capturas pendentes pela rede mesh…</string>
+</resources>

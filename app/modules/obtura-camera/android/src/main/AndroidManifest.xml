@@ -1,0 +1,12 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <uses-permission android:name="android.permission.CAMERA" />
+
+  <!-- Keep hardware features optional so Obtura installs cleanly across Android devices
+       while unlocking full RAW/DNG, manual sensor, and concurrent camera capabilities on Galaxy S24+. -->
+  <uses-feature android:name="android.hardware.camera.any" android:required="false" />
+  <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />
+  <uses-feature android:name="android.hardware.camera.capability.raw" android:required="false" />
+  <uses-feature android:name="android.hardware.camera.capability.manual_sensor" android:required="false" />
+  <uses-feature android:name="android.hardware.camera.capability.manual_post_processing" android:required="false" />
+  <uses-feature android:name="android.hardware.camera.concurrent" android:required="false" />
+</manifest>

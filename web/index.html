@@ -1,0 +1,437 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#090A0C" />
+  <title>Obtura · Darkroom &amp; Motor RAW Rust</title>
+  <link rel="icon" type="image/png" href="/assets/icon.png" />
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Optical Telemetry Bar -->
+    <header class="topbar">
+      <div class="brand">
+        <img class="brand-icon" src="/assets/icon.png" alt="Obtura" width="32" height="32" />
+        <div>
+          <div class="brand-title">OBTURA <span class="brand-sub">DARKROOM</span></div>
+          <div class="brand-meta" id="serverMeta">SelfStream Hub · Galaxy S24 RAW Companion</div>
+        </div>
+      </div>
+
+      <div class="topbar-status">
+        <span class="pill pill-rust" id="rustBadge">Motor RAW Rust · Pronto</span>
+        <span class="pill pill-sse" id="sseBadge">SSE · Conectando…</span>
+        <span class="pill pill-count tabular" id="captureCountBadge">0 capturas</span>
+      </div>
+
+      <div class="topbar-actions">
+        <button class="btn btn-secondary" id="openBridgeBtn" type="button">
+          <span class="dot dot-cyan"></span> Ponte Revela / Google Fotos
+        </button>
+        <button class="btn btn-primary" id="openPairBtn" type="button">
+          <span class="dot dot-amber"></span> Parear Galaxy S24 (QR v2)
+        </button>
+      </div>
+    </header>
+
+    <!-- 3-Column Darkroom Workspace -->
+    <div class="workspace">
+      <!-- Left Sidebar: Filters, Recipes & Actions -->
+      <aside class="sidebar">
+        <section class="panel-section">
+          <label class="section-label" for="searchInput">BUSCAR NA MESA DE LUZ</label>
+          <input
+            id="searchInput"
+            class="search-input"
+            type="search"
+            placeholder="Paulista, 69mm, CineStill, missão…"
+            autocomplete="off"
+          />
+        </section>
+
+        <section class="panel-section">
+          <div class="section-label">LENTES GALAXY S24</div>
+          <div class="filter-group" id="lensFilters">
+            <button class="filter-btn active" data-lens="all" type="button">Todas as lentes</button>
+            <button class="filter-btn" data-lens="13mm" type="button">0.6× · 13mm Ultrawide</button>
+            <button class="filter-btn" data-lens="24mm" type="button">1× · 24mm Wide</button>
+            <button class="filter-btn" data-lens="69mm" type="button">3× · 69mm Tele</button>
+            <button class="filter-btn" data-lens="dual" type="button">Dual-Cam (Paralela)</button>
+          </div>
+        </section>
+
+        <section class="panel-section">
+          <div class="section-label">FORMATO &amp; ESTILO</div>
+          <div class="chip-row" id="formatFilters">
+            <button class="chip active" data-format="all" type="button">Todos</button>
+            <button class="chip" data-format="raw" type="button">RAW DNG</button>
+            <button class="chip" data-format="jpeg" type="button">JPEG</button>
+          </div>
+          <div class="chip-row mt-8" id="styleFilters">
+            <button class="chip active" data-style="all" type="button">Todos</button>
+            <button class="chip" data-style="street" type="button">Rua SP</button>
+            <button class="chip" data-style="night" type="button">Noturna</button>
+            <button class="chip" data-style="architecture" type="button">Arquitetura</button>
+            <button class="chip" data-style="trail" type="button">Trilhas</button>
+            <button class="chip" data-style="beach" type="button">Praia</button>
+          </div>
+        </section>
+
+        <section class="panel-section">
+          <div class="section-label">RECEITAS DE FILME (FILTRO)</div>
+          <div class="recipe-filter-list" id="recipeFilters">
+            <button class="filter-btn active" data-recipe="all" type="button">Todas as receitas</button>
+          </div>
+        </section>
+
+        <section class="panel-section sidebar-footer">
+          <div class="telemetry-card">
+            <div class="telemetry-row">
+              <span>Ponte ativa</span>
+              <strong id="sidebarBridgeMode" class="tabular">disabled</strong>
+            </div>
+            <div class="telemetry-row">
+              <span>Motor nativo</span>
+              <strong class="text-amber tabular">Rust f32 SIMD-ready</strong>
+            </div>
+            <div class="telemetry-row">
+              <span>Privacidade</span>
+              <strong class="text-emerald">Tailnet · Local-First</strong>
+            </div>
+          </div>
+        </section>
+      </aside>
+
+      <!-- Center Light-Table: Live Contact Sheet -->
+      <main class="lighttable">
+        <div class="lighttable-header">
+          <div>
+            <h1 class="lighttable-title">Mesa de Luz</h1>
+            <p class="lighttable-subtitle" id="activeFilterSummary">
+              Sincronização em tempo real via SSE · clique ou use ← / → para inspecionar
+            </p>
+          </div>
+          <div class="lighttable-tools">
+            <button class="btn btn-ghost" id="refreshBtn" type="button">Atualizar</button>
+          </div>
+        </div>
+
+        <div class="contact-grid" id="contactGrid" role="list"></div>
+        <div class="empty-state hidden" id="emptyState">
+          <div class="empty-title">Nenhuma captura encontrada</div>
+          <p>Ajuste os filtros na barra lateral ou pareie seu Galaxy S24 para enviar novas capturas RAW/JPEG pela malha.</p>
+        </div>
+      </main>
+
+      <!-- Right Darkroom Inspector -->
+      <aside class="inspector" id="inspector">
+        <div class="inspector-empty" id="inspectorEmpty">
+          Selecione uma captura na Mesa de Luz para abrir o Darkroom Rust, histograma RGB e EXIF completo.
+        </div>
+
+        <div class="inspector-content hidden" id="inspectorContent">
+          <!-- Preview Stage -->
+          <div class="preview-stage">
+            <div class="preview-toolbar">
+              <div class="segmented" id="cameraToggle">
+                <button class="seg-btn active" data-view="primary" type="button">Primária</button>
+                <button class="seg-btn" data-view="secondary" id="secondaryBtn" type="button" disabled>Secundária (Dual)</button>
+                <button class="seg-btn" data-view="developed" id="developedBtn" type="button">Motor RAW Rust</button>
+                <button class="seg-btn" data-view="bokeh" id="bokehBtn" type="button" disabled>Desfoque</button>
+              </div>
+              <span class="latency-badge tabular" id="developLatencyBadge">Rust · — ms</span>
+            </div>
+
+            <div class="preview-frame">
+              <img id="previewImage" alt="Pré-visualização da captura selecionada" />
+              <div class="preview-overlay-tags" id="previewTags"></div>
+            </div>
+
+            <div class="inspector-heading">
+              <div>
+                <h2 id="inspectTitle">—</h2>
+                <div class="inspect-subtitle" id="inspectSubtitle">—</div>
+              </div>
+              <div class="critique-score tabular" id="inspectScore">—</div>
+            </div>
+          </div>
+
+          <!-- Live 64-bin SVG RGB + Luma Histogram -->
+          <section class="inspector-card">
+            <div class="card-head">
+              <span class="section-label">HISTOGRAMA RGB / LUMA (64 BINS)</span>
+              <span class="hist-stats tabular" id="histStats">Clip 0.0% · Crush 0.0%</span>
+            </div>
+            <div class="histogram-box" id="histogramBox"></div>
+          </section>
+
+          <!-- Native Rust RAW & Film Recipe Engine -->
+          <section class="inspector-card">
+            <div class="card-head">
+              <span class="section-label">MOTOR RAW RUST · RECEITAS &amp; REVELAÇÃO</span>
+              <button class="btn-link" id="resetAdjustBtn" type="button">Resetar</button>
+            </div>
+
+            <div class="recipe-select-row">
+              <select id="recipeSelect" class="select-input" aria-label="Selecionar receita de filme"></select>
+              <button class="btn btn-secondary btn-sm" id="saveRecipeBtn" type="button" title="Salvar ajustes atuais como nova receita customizada">+ Salvar</button>
+            </div>
+            <div class="recipe-desc" id="recipeDescription"></div>
+
+            <div class="sliders-grid">
+              <label class="slider-row">
+                <span>Exposição EV</span>
+                <input type="range" id="slExposure" min="-2.5" max="2.5" step="0.1" value="0" />
+                <output class="tabular" id="valExposure">0.0</output>
+              </label>
+              <label class="slider-row">
+                <span>Altas Luzes</span>
+                <input type="range" id="slHighlights" min="-1" max="1" step="0.05" value="0" />
+                <output class="tabular" id="valHighlights">0.00</output>
+              </label>
+              <label class="slider-row">
+                <span>Sombras</span>
+                <input type="range" id="slShadows" min="-1" max="1" step="0.05" value="0" />
+                <output class="tabular" id="valShadows">0.00</output>
+              </label>
+              <label class="slider-row">
+                <span>Claridade</span>
+                <input type="range" id="slClarity" min="-0.8" max="1" step="0.05" value="0" />
+                <output class="tabular" id="valClarity">0.00</output>
+              </label>
+              <label class="slider-row">
+                <span>Halation (800T)</span>
+                <input type="range" id="slHalation" min="0" max="1" step="0.05" value="0" />
+                <output class="tabular" id="valHalation">0.00</output>
+              </label>
+              <label class="slider-row">
+                <span>Grão Orgânico</span>
+                <input type="range" id="slGrain" min="0" max="1" step="0.05" value="0" />
+                <output class="tabular" id="valGrain">0.00</output>
+              </label>
+              <label class="slider-row">
+                <span>Saturação</span>
+                <input type="range" id="slSaturation" min="-1" max="1" step="0.05" value="0" />
+                <output class="tabular" id="valSaturation">0.00</output>
+              </label>
+              <div class="mono-row">
+                <label class="toggle-check">
+                  <input type="checkbox" id="chkMonochrome" />
+                  <span>Monocromático P&amp;B</span>
+                </label>
+                <select id="bwFilterSelect" class="select-input select-compact" aria-label="Filtro óptico P&amp;B">
+                  <option value="none">Sem filtro</option>
+                  <option value="red">Filtro Vermelho</option>
+                  <option value="orange">Filtro Laranja</option>
+                  <option value="yellow">Filtro Amarelo</option>
+                  <option value="green">Filtro Verde</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="develop-actions">
+              <button class="btn btn-primary btn-full" id="runDevelopBtn" type="button">
+                Revelar no Motor RAW Rust
+              </button>
+            </div>
+          </section>
+
+          <section class="inspector-card" aria-labelledby="depthHeading">
+            <div class="card-head">
+              <span class="section-label" id="depthHeading">DESFOQUE POR PROFUNDIDADE</span>
+            </div>
+            <p class="recipe-desc" id="depthHelp">
+              Importe um PNG em escala de cinza de 8 ou 16 bits alinhado à foto primária.
+              O foco usa profundidade relativa, de perto (0%) a longe (100%).
+            </p>
+            <label class="depth-file">
+              <span>Mapa de profundidade</span>
+              <span class="depth-picker">
+                <input id="depthFile" type="file" accept="image/png,.png" aria-label="Mapa de profundidade" aria-describedby="depthHelp" />
+                <span class="btn btn-secondary btn-sm" aria-hidden="true">Selecionar PNG</span>
+                <span id="depthFileName">Nenhum mapa selecionado</span>
+              </span>
+            </label>
+            <fieldset class="sliders-grid depth-settings" id="depthSettings">
+              <legend>Ajustes do desfoque</legend>
+              <label class="toggle-check">
+                <input id="depthNearWhite" type="checkbox" />
+                <span>As áreas claras do mapa são as mais próximas</span>
+              </label>
+              <label class="slider-row">
+                <span>Plano de foco</span>
+                <input id="depthFocus" type="range" min="0" max="100" value="25" />
+                <output id="depthFocusValue" for="depthFocus" class="tabular">25%</output>
+              </label>
+              <label class="slider-row">
+                <span>Faixa nítida</span>
+                <input id="depthBand" type="range" min="0" max="25" value="6" />
+                <output id="depthBandValue" for="depthBand" class="tabular">±6%</output>
+              </label>
+              <label class="slider-row">
+                <span>Raio máximo</span>
+                <input id="depthRadius" type="range" min="0" max="32" value="20" />
+                <output id="depthRadiusValue" for="depthRadius" class="tabular">20 px</output>
+              </label>
+            </fieldset>
+            <div class="depth-actions">
+              <button class="btn btn-secondary" id="runBokehBtn" type="button" disabled>Aplicar desfoque</button>
+              <button class="btn btn-secondary hidden" id="exampleBokehBtn" type="button">Testar mapa de exemplo</button>
+              <a class="btn btn-ghost hidden" id="saveBokehBtn" download>Baixar PNG</a>
+            </div>
+            <p class="recipe-desc" id="depthStatus" role="status"></p>
+          </section>
+
+          <!-- Ultra-Rich Metadata Accordion (EXIF · Ótica · GPS/Solar · IPTC) -->
+          <section class="inspector-card">
+            <div class="card-head">
+              <span class="section-label">METADADOS COMPLETOS (EXIF · ÓTICA · GPS/SOLAR · IPTC)</span>
+              <span class="tabular text-muted" id="inspectFormat">—</span>
+            </div>
+            <div class="exif-grid tabular" id="exifGrid"></div>
+
+            <div class="meta-accordions" id="richMetaAccordions">
+              <details class="meta-group" open>
+                <summary>Câmera, Sensor &amp; DNG</summary>
+                <div class="meta-kv-grid tabular" id="metaCameraGrid"></div>
+              </details>
+              <details class="meta-group">
+                <summary>Ótica, Foco &amp; Exposição</summary>
+                <div class="meta-kv-grid tabular" id="metaOpticsGrid"></div>
+              </details>
+              <details class="meta-group" open>
+                <summary>GPS, Bússola, Local &amp; Fase Solar</summary>
+                <div class="meta-kv-grid tabular" id="metaLocationGrid"></div>
+              </details>
+              <details class="meta-group">
+                <summary>Cor, IPTC, Palavras-chave &amp; Notas de Campo</summary>
+                <div class="meta-kv-grid tabular" id="metaIptcGrid"></div>
+                <div class="keywords-row" id="metaKeywords"></div>
+                <p class="field-notes" id="metaFieldNotes"></p>
+              </details>
+            </div>
+          </section>
+
+          <!-- Dominant Colors & Critique -->
+          <section class="inspector-card">
+            <div class="section-label">PALETA DOMINANTE &amp; CRÍTICA</div>
+            <div class="swatches-row" id="swatchRow"></div>
+            <p class="critique-text" id="critiqueText"></p>
+          </section>
+
+          <!-- Downloads (Image + .DNG + .XMP Sidecar) -->
+          <section class="inspector-card download-row download-row-3">
+            <a class="btn btn-secondary" id="downloadPrimaryBtn" download>Baixar Foto</a>
+            <a class="btn btn-primary" id="downloadRawBtn" download>Baixar .DNG</a>
+            <a class="btn btn-cyan" id="downloadXmpBtn" download>Baixar .XMP</a>
+          </section>
+        </div>
+      </aside>
+    </div>
+  </div>
+
+  <!-- Pairing v2 Modal -->
+  <div class="modal-backdrop hidden" id="pairModal" role="dialog" aria-modal="true" aria-labelledby="pairModalTitle">
+    <div class="modal">
+      <div class="modal-head">
+        <div>
+          <h2 id="pairModalTitle">Pareamento v2 · Galaxy S24</h2>
+          <p class="modal-sub">Protocolo SelfStream Hub (HMAC-SHA256 6 dígitos · zero segredos permanentes no QR)</p>
+        </div>
+        <button class="btn-icon" data-close-modal="pairModal" type="button" aria-label="Fechar">✕</button>
+      </div>
+
+      <div class="modal-body">
+        <div class="pair-top">
+          <div class="qr-card">
+            <div id="qrVisual" class="qr-visual"></div>
+            <button class="btn btn-primary btn-sm mt-8" id="generateSecretBtn" type="button">Gerar Novo Segredo QR</button>
+          </div>
+          <div class="pair-details">
+            <div class="section-label">URI DE PAREAMENTO (COPIE OU ESCANEIE NO APP OBTURA)</div>
+            <textarea id="pairUriOutput" class="code-box" rows="3" readonly placeholder="Clique em Gerar Novo Segredo QR…"></textarea>
+            <div class="pair-meta-row">
+              <span id="pairSecretExpiry" class="text-muted tabular">Sem segredo ativo</span>
+              <button class="btn btn-secondary btn-sm" id="copyPairUriBtn" type="button">Copiar URI</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="modal-section">
+          <div class="card-head">
+            <span class="section-label">SOLICITAÇÕES PENDENTES (CONFIRME OS 6 DÍGITOS)</span>
+            <button class="btn-link" id="refreshPairBtn" type="button">Atualizar</button>
+          </div>
+          <div id="pendingClaimsList" class="stack-list"></div>
+        </div>
+
+        <div class="modal-section">
+          <div class="section-label">APARELHOS PAREADOS</div>
+          <div id="pairedDevicesList" class="stack-list"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Revela Photos / Google Photos Bridge Modal -->
+  <div class="modal-backdrop hidden" id="bridgeModal" role="dialog" aria-modal="true" aria-labelledby="bridgeModalTitle">
+    <div class="modal">
+      <div class="modal-head">
+        <div>
+          <h2 id="bridgeModalTitle">Ponte Revela Photos &amp; Google Fotos</h2>
+          <p class="modal-sub">Encaminhe capturas do S24 para o Revela local ou valide o lote em modo dry-run</p>
+        </div>
+        <button class="btn-icon" data-close-modal="bridgeModal" type="button" aria-label="Fechar">✕</button>
+      </div>
+
+      <div class="modal-body">
+        <div class="form-grid">
+          <label class="field">
+            <span>Modo da Ponte</span>
+            <select id="bridgeModeSelect" class="select-input">
+              <option value="disabled">disabled — Desativada</option>
+              <option value="dry-run">dry-run — Simulação segura (sem rede externa)</option>
+              <option value="revela">revela — Copiar para Inbox do Revela Photos</option>
+              <option value="rclone">rclone — Remoto rclone Google Fotos</option>
+              <option value="oauth">oauth — API OAuth Google Fotos</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Pasta Inbox do Revela Photos (via OBTURA_REVELA_INBOX_DIR)</span>
+            <input id="bridgeRevelaDir" class="text-input" type="text" readonly placeholder="Configurado no ambiente do servidor" />
+          </label>
+          <label class="field">
+            <span>Remoto rclone</span>
+            <input id="bridgeRcloneRemote" class="text-input" type="text" placeholder="gphotos:album/Obtura" />
+          </label>
+          <label class="field">
+            <span>Álbum de Destino</span>
+            <input id="bridgeAlbumName" class="text-input" type="text" placeholder="Obtura" />
+          </label>
+        </div>
+
+        <div class="bridge-actions">
+          <button class="btn btn-secondary" id="saveBridgeBtn" type="button">Salvar Configuração</button>
+          <button class="btn btn-secondary" id="runBridgeDryBtn" type="button">Executar Dry-Run</button>
+          <button class="btn btn-primary" id="runBridgeNowBtn" type="button">Executar Ponte Agora</button>
+        </div>
+
+        <div class="modal-section">
+          <div class="card-head">
+            <span class="section-label">LOG DE AUDITORIA DA PONTE</span>
+            <span id="bridgePendingSummary" class="tabular text-muted">—</span>
+          </div>
+          <div id="bridgeRunsList" class="stack-list"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast-container" id="toastContainer" aria-live="polite"></div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

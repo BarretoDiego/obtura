@@ -1,0 +1,18 @@
+{
+  "//": "Isolated typecheck of the module: npx tsc --noEmit -p modules/obtura-camera (from app/).",
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "lib": ["ES2022", "DOM"],
+    "strict": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "isolatedModules": true,
+    "allowImportingTsExtensions": true,
+    "types": [],
+    "typeRoots": ["../../node_modules/@types"]
+  },
+  "include": ["index.ts", "src/**/*.ts"],
+  "exclude": ["src/**/*.test.ts"]
+}

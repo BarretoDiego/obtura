@@ -1,0 +1,57 @@
+{
+  "expo": {
+    "name": "Obtura",
+    "slug": "obtura",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "scheme": "obtura",
+    "userInterfaceStyle": "dark",
+    "icon": "./assets/brand/icon.png",
+    "backgroundColor": "#090A0C",
+    "splash": {
+      "image": "./assets/brand/icon.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#090A0C"
+    },
+    "android": {
+      "package": "org.selfstream.obtura",
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/brand/icon.png",
+        "backgroundColor": "#090A0C"
+      },
+      "permissions": [
+        "CAMERA",
+        "ACCESS_FINE_LOCATION",
+        "ACCESS_COARSE_LOCATION",
+        "VIBRATE",
+        "INTERNET",
+        "ACCESS_NETWORK_STATE"
+      ],
+      "intentFilters": [
+        {
+          "action": "VIEW",
+          "data": [
+            { "scheme": "obtura", "host": "pair" },
+            { "scheme": "obtura", "host": "camera" },
+            { "scheme": "obtura", "host": "mission" }
+          ],
+          "category": ["BROWSABLE", "DEFAULT"]
+        }
+      ]
+    },
+    "web": {
+      "bundler": "metro",
+      "favicon": "./assets/brand/icon.png",
+      "backgroundColor": "#090A0C"
+    },
+    "plugins": [
+      "./plugins/withObturaAndroidSystem"
+    ],
+    "extra": {
+      "suite": "selfstream",
+      "app": "obtura",
+      "license": "AGPL-3.0-or-later",
+      "repository": "https://github.com/BarretoDiego/obtura"
+    }
+  }
+}

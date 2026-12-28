@@ -1,0 +1,53 @@
+name: Obtura CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  companion:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo test --locked --manifest-path server/Cargo.toml
+      - run: cargo build --release --locked --manifest-path server/Cargo.toml
+      - uses: actions/upload-artifact@v4
+        with:
+          name: obtura-companion-linux-x64
+          path: |
+            server/target/release/obtura-server
+            web/
+          if-no-files-found: error
+
+  android:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0' 'ndk;27.1.12297006' 'cmake;3.22.1'
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: bash scripts/build-android.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: obtura-android-qa-arm64
+          path: app/android/app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error

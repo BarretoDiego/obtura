@@ -1,0 +1,16 @@
+{
+  "name": "Obtura Darkroom Companion",
+  "short_name": "Obtura",
+  "description": "Darkroom Desktop & Motor RAW Rust da Suite SelfStream Hub para Galaxy S24",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#090A0C",
+  "theme_color": "#090A0C",
+  "icons": [
+    {
+      "src": "/assets/icon.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}

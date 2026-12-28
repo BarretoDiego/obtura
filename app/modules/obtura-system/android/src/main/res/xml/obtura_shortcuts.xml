@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+  <shortcut
+    android:shortcutId="street_snap_day"
+    android:enabled="true"
+    android:icon="@drawable/ic_obtura_tile"
+    android:shortcutShortLabel="@string/obtura_shortcut_street_short"
+    android:shortcutLongLabel="@string/obtura_shortcut_street_long">
+    <intent
+      android:action="android.intent.action.VIEW"
+      android:data="obtura://camera?preset=street-snap-day&amp;mode=snap&amp;source=shortcut" />
+  </shortcut>
+
+  <shortcut
+    android:shortcutId="sp_night_neon"
+    android:enabled="true"
+    android:icon="@drawable/ic_obtura_tile"
+    android:shortcutShortLabel="@string/obtura_shortcut_night_short"
+    android:shortcutLongLabel="@string/obtura_shortcut_night_long">
+    <intent
+      android:action="android.intent.action.VIEW"
+      android:data="obtura://camera?preset=sp-night-neon&amp;mode=manual&amp;source=shortcut" />
+  </shortcut>
+
+  <shortcut
+    android:shortcutId="dual_cam_parallel"
+    android:enabled="true"
+    android:icon="@drawable/ic_obtura_tile"
+    android:shortcutShortLabel="@string/obtura_shortcut_dual_short"
+    android:shortcutLongLabel="@string/obtura_shortcut_dual_long">
+    <intent
+      android:action="android.intent.action.VIEW"
+      android:data="obtura://camera?mode=dual&amp;source=shortcut" />
+  </shortcut>
+
+  <shortcut
+    android:shortcutId="raw_dng_pro"
+    android:enabled="true"
+    android:icon="@drawable/ic_obtura_tile"
+    android:shortcutShortLabel="@string/obtura_shortcut_raw_short"
+    android:shortcutLongLabel="@string/obtura_shortcut_raw_long">
+    <intent
+      android:action="android.intent.action.VIEW"
+      android:data="obtura://camera?format=raw%2Bjpeg&amp;mode=pro&amp;source=shortcut" />
+  </shortcut>
+</shortcuts>

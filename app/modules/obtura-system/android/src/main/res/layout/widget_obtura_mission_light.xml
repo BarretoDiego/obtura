@@ -1,0 +1,99 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+  android:id="@+id/widget_mission_root"
+  android:layout_width="match_parent"
+  android:layout_height="match_parent"
+  android:background="@drawable/widget_bg_obsidian"
+  android:orientation="vertical"
+  android:padding="12dp">
+
+  <!-- Header: Location + Solar Window -->
+  <LinearLayout
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:gravity="center_vertical"
+    android:orientation="horizontal">
+
+    <TextView
+      android:id="@+id/widget_light_phase"
+      android:layout_width="0dp"
+      android:layout_height="wrap_content"
+      android:layout_weight="1"
+      android:ellipsize="end"
+      android:maxLines="1"
+      android:text="SÃO PAULO · GOLDEN HOUR"
+      android:textColor="#F5A623"
+      android:textSize="10sp"
+      android:textStyle="bold" />
+
+    <TextView
+      android:id="@+id/widget_light_window"
+      android:layout_width="wrap_content"
+      android:layout_height="wrap_content"
+      android:text="17:20 – 18:05"
+      android:textColor="#F4F5F7"
+      android:textSize="11sp"
+      android:textStyle="bold" />
+  </LinearLayout>
+
+  <!-- Active Mission Title -->
+  <TextView
+    android:id="@+id/widget_mission_title"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:layout_marginTop="6dp"
+    android:ellipsize="end"
+    android:maxLines="1"
+    android:text="Missão: Luz Rasante no Minhocão"
+    android:textColor="#F4F5F7"
+    android:textSize="14sp"
+    android:textStyle="bold" />
+
+  <!-- Subtitle / Light Tip -->
+  <TextView
+    android:id="@+id/widget_mission_subtitle"
+    android:layout_width="match_parent"
+    android:layout_height="0dp"
+    android:layout_marginTop="2dp"
+    android:layout_weight="1"
+    android:ellipsize="end"
+    android:maxLines="2"
+    android:text="Blue Hour em 42 min · Foco 2.5m · 1/500s · -0.7 EV"
+    android:textColor="#9CA3AF"
+    android:textSize="11sp" />
+
+  <!-- Bottom CTA + Shot Counter -->
+  <LinearLayout
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:layout_marginTop="8dp"
+    android:gravity="center_vertical"
+    android:orientation="horizontal">
+
+    <TextView
+      android:id="@+id/widget_btn_open_mission"
+      android:layout_width="0dp"
+      android:layout_height="34dp"
+      android:layout_weight="1"
+      android:background="@drawable/widget_btn_amber"
+      android:gravity="center"
+      android:text="@string/obtura_widget_open_mission"
+      android:textColor="#090A0C"
+      android:textSize="12sp"
+      android:textStyle="bold" />
+
+    <TextView
+      android:id="@+id/widget_mission_shots"
+      android:layout_width="wrap_content"
+      android:layout_height="34dp"
+      android:layout_marginStart="8dp"
+      android:background="@drawable/widget_btn_surface"
+      android:gravity="center"
+      android:paddingLeft="10dp"
+      android:paddingRight="10dp"
+      android:text="0 fotos"
+      android:textColor="#F4F5F7"
+      android:textSize="11sp"
+      android:textStyle="bold" />
+  </LinearLayout>
+</LinearLayout>

@@ -1,0 +1,24 @@
+version: 1
+jobs:
+  companion-linux:
+    platform: linux/amd64
+    image: rust:1.96-bookworm
+    network: true
+    timeout: 30m
+    steps:
+      - name: Testar Companion
+        run: cargo test --locked --manifest-path server/Cargo.toml
+      - name: Compilar Companion
+        run: cargo build --release --locked --manifest-path server/Cargo.toml
+    artifacts: [server/target/release/obtura-server, web]
+  android-mac:
+    platform: darwin/arm64
+    timeout: 40m
+    steps:
+      - name: Preparar Expo
+        run: npm --prefix app ci
+      - name: Validar app
+        run: npm --prefix app run typecheck && npm --prefix app test
+      - name: Compilar APK
+        run: bash app/scripts/build-android.sh
+    artifacts: [app/android/app/build/outputs/apk/release/app-release.apk]

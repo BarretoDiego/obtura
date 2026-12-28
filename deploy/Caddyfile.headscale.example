@@ -1,0 +1,9 @@
+# Exemplo de Caddyfile para Modo Full Self-Hosted (Headscale + Caddy)
+# Defina OBTURA_DNS_NAME (ex.: obtura.sua-rede.example) e OBTURA_MESH_IP (IP CGNAT do nó)
+{$OBTURA_DNS_NAME}:8600 {
+  bind {$OBTURA_MESH_IP}
+  tls {
+    dns cloudflare {$CF_API_TOKEN}
+  }
+  reverse_proxy 127.0.0.1:4600
+}

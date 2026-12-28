@@ -1,0 +1,22 @@
+services:
+  obtura:
+    build:
+      context: .
+      dockerfile: server/Dockerfile
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:4600:4600"
+    environment:
+      OBTURA_BIND: "0.0.0.0:4600"
+      OBTURA_DATA_DIR: "/data"
+      OBTURA_SERVER_NAME: "${OBTURA_SERVER_NAME:-SelfStream HomeLab}"
+      OBTURA_PUBLIC_URLS: "${OBTURA_PUBLIC_URLS:-}"
+      DEMO_MODE: "${DEMO_MODE:-0}"
+      OBTURA_REVELA_INBOX_DIR: "${OBTURA_REVELA_INBOX_DIR:-}"
+      OBTURA_GPHOTOS_MODE: "${OBTURA_GPHOTOS_MODE:-disabled}"
+      OBTURA_GPHOTOS_RCLONE_REMOTE: "${OBTURA_GPHOTOS_RCLONE_REMOTE:-gphotos:album/Obtura}"
+    volumes:
+      - "${OBTURA_HOST_DATA_DIR:-obtura_data}:/data"
+
+volumes:
+  obtura_data:

@@ -1,0 +1,52 @@
+// Native Android Camera2 Expo Module for Obtura (org.selfstream.obtura).
+// Targets Android 11+ (minSdk 30) for CameraManager.getConcurrentCameraIds(),
+// OutputConfiguration.setPhysicalCameraId(), and 12/16-bit RAW DNG capture via DngCreator.
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'org.selfstream.obtura'
+version = '0.1.0'
+
+def resolvedCompileSdk = rootProject.ext.has('compileSdkVersion') ? rootProject.ext.get('compileSdkVersion') : 35
+def resolvedTargetSdk = rootProject.ext.has('targetSdkVersion') ? rootProject.ext.get('targetSdkVersion') : 35
+def resolvedMinSdk = Math.max(
+  30,
+  rootProject.ext.has('minSdkVersion') ? rootProject.ext.get('minSdkVersion') : 30
+)
+
+android {
+  namespace "expo.modules.obturacamera"
+  compileSdk resolvedCompileSdk
+  ndkVersion rootProject.ext.ndkVersion
+
+  externalNativeBuild {
+    cmake {
+      path 'src/main/cpp/CMakeLists.txt'
+      version '3.22.1'
+    }
+  }
+
+  defaultConfig {
+    minSdk resolvedMinSdk
+    targetSdk resolvedTargetSdk
+    versionCode 1
+    versionName "0.1.0"
+  }
+
+  compileOptions {
+    sourceCompatibility JavaVersion.VERSION_17
+    targetCompatibility JavaVersion.VERSION_17
+  }
+
+  kotlinOptions {
+    jvmTarget = "17"
+  }
+}
+
+dependencies {
+  implementation "org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1"
+  implementation "androidx.core:core-ktx:1.13.1"
+  implementation "androidx.exifinterface:exifinterface:1.3.7"
+}
