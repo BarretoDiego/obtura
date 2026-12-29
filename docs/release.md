@@ -1,6 +1,10 @@
 # Build e atualização do Obtura
 
-O repositório privado do Obtura gera APK Android ARM64 e Companion Linux pela aba Actions. A configuração da Esteira usa os mesmos testes e o mesmo script do APK. O APK de QA tem o bundle embutido e usa a assinatura de desenvolvimento do Gradle. Instalações que precisam permanecer atualizáveis usam a mesma chave Android em todos os APKs distribuídos.
+O repositório público do Obtura gera APK Android ARM64 e Companion Linux pela aba Actions. A configuração da Esteira usa os mesmos testes e o mesmo script do APK. O APK de QA tem o bundle embutido e usa a assinatura de desenvolvimento do Gradle. Instalações que precisam permanecer atualizáveis usam a mesma chave Android em todos os APKs distribuídos.
+
+## Releases públicas no GitHub
+
+Além dos artefatos de CI, cada release publica `obtura-android-arm64.apk`, `obtura-linux-amd64.tar.gz`, `obtura-macos-arm64.tar.gz` e `SHA256SUMS`. Os pacotes do Companion contêm `obtura-server`, `web/`, `run.sh`, `LEIA-ME.md`, `LICENSE` e `THIRD-PARTY-NOTICES.md`. O `run.sh` aponta `OBTURA_WEB_DIR` para o `web/` do pacote e inicia o servidor em `127.0.0.1:4600`. O APK público é assinado com a chave de desenvolvimento do Gradle; quem for distribuir por loja ou canal próprio deve assinar com a própria chave.
 
 ## OTA na malha
 

@@ -1,0 +1,44 @@
+[
+  {
+    "file": "darkroom-demo.png",
+    "feature": "Darkroom do Companion",
+    "platform": "Navegador",
+    "alt": "Darkroom do Obtura com seis cenas de demonstração, análise fotográfica e controles do motor RAW Rust.",
+    "caption": "Darkroom do Companion em modo de demonstração, com cenas sintéticas, análise fotográfica e motor RAW Rust."
+  },
+  {
+    "file": "visor.png",
+    "feature": "Visor Pro",
+    "platform": "Android / Web",
+    "alt": "Visor do Obtura em modo Simples com cena sintética da Avenida Paulista à noite, guia de terços, lentes e obturador usinado.",
+    "caption": "Modo Simples do visor com cena sintética, guia de composição, seletor de lentes e obturador usinado."
+  },
+  {
+    "file": "lab-raw.png",
+    "feature": "Lab RAW e receitas",
+    "platform": "Android / Web",
+    "alt": "Lab RAW do Obtura com a receita Ricoh GR Positive Film aplicada a uma cena sintética, histograma e controles de revelação.",
+    "caption": "Lab RAW com receita Ricoh GR Positive Film, histograma, comparação e controles de revelação."
+  },
+  {
+    "file": "academia.png",
+    "feature": "Academia",
+    "platform": "Android / Web",
+    "alt": "Tela da Academia do Obtura com nível atual, próxima micro-aula e trilha de aprendizado.",
+    "caption": "Academia com progressão por níveis, micro-aulas objetivas e missões práticas."
+  },
+  {
+    "file": "atlas-guia.png",
+    "feature": "Atlas e guia visual",
+    "platform": "Android / Web",
+    "alt": "Guia visual do Viaduto do Chá no Atlas do Obtura com cena sintética de referência e guia de simetria dinâmica sobreposto.",
+    "caption": "Guia visual de um local do Atlas com cena sintética de referência, guia de composição e orientações de foco e ângulo."
+  },
+  {
+    "file": "rolo.png",
+    "feature": "Rolo e metadados",
+    "platform": "Android / Web",
+    "alt": "Rolo do Obtura com capturas de demonstração de São Paulo, litoral e serra, com etiquetas de RAW e Dual-Cam.",
+    "caption": "Rolo com capturas de demonstração e metadados enriquecidos."
+  }
+]

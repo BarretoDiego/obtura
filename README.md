@@ -49,6 +49,26 @@ A biblioteca tem 35 pontos de partida. Entre as novas opções estão Pro 400H, 
 
 As receitas são interpretações do Obtura. O visual depende do sensor e da luz. A prévia ao vivo usa efeitos simplificados enquanto o Lab e o Companion processam a imagem após a captura.
 
+## Código aberto e downloads
+
+O Obtura é open source sob [GNU AGPL-3.0-or-later](LICENSE), parte do [SelfStream Hub](https://selfsuite.diegobarreto.dev). A página do app na suíte está em [selfsuite.diegobarreto.dev/apps/obtura](https://selfsuite.diegobarreto.dev/apps/obtura) e as versões publicadas ficam em [github.com/BarretoDiego/obtura/releases](https://github.com/BarretoDiego/obtura/releases).
+
+### Android (APK)
+
+O APK ARM64 é voltado para Android 11 ou superior. As builds de QA/release do GitHub usam a assinatura de desenvolvimento do Gradle (chave de debug); para distribuir por conta própria, gere e guarde sua própria chave de release.
+
+### Companion (Linux x64 e macOS arm64)
+
+Baixe `obtura-linux-amd64.tar.gz` ou `obtura-macos-arm64.tar.gz` na página de releases, extraia e execute:
+
+```bash
+tar -xzf obtura-linux-amd64.tar.gz   # ou obtura-macos-arm64.tar.gz
+cd obtura-companion
+./run.sh                              # sobe o Companion em http://127.0.0.1:4600
+```
+
+O script `run.sh` define `OBTURA_WEB_DIR=./web` e inicia o motor RAW + Darkroom. Para testar com capturas sintéticas, rode `DEMO_MODE=1 ./run.sh`. Para publicar exclusivamente na sua malha, use `deploy/tailscale-serve.sh` (porta Tailnet `8600` → `127.0.0.1:4600`) e informe `OBTURA_PUBLIC_URLS` com a origem HTTPS para o QR de pareamento.
+
 ## Desenvolvimento e Testes
 
 ### 1. Servidor Companion Rust + Darkroom Web PWA (`http://127.0.0.1:4600`)
