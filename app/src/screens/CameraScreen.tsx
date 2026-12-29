@@ -8,21 +8,34 @@ import {
   View,
 } from 'react-native';
 
+import { triggerMechanicalHaptic } from '../../modules/obtura-system/src/index';
 import {
-  S24_LENS_SPECS,
   VIEWFINDER_SCENES,
   formatShutterSpeed,
   type AspectRatio,
   type CompositionGuide,
   type LensId,
 } from '../camera/presets';
+import {
+  AUTOMATIC_CAPTURE,
+  VIEWFINDER_LEVELS,
+  canAdjustDial,
+  hasCaptureOverrides,
+  type ViewfinderLevel,
+} from '../camera/viewfinderExperience';
 import { getMissionById, getQuickMissionById } from '../learning/index';
 import { getPhotoSpotById } from '../learning/spotsAtlas';
 import { CoachBanner } from '../components/CoachBanner';
 import { HistogramSvg } from '../components/HistogramSvg';
 import { ProViewfinderCanvas, simulatedViewfinder } from '../components/ProViewfinderCanvas';
+import { RecipeFilters } from '../components/RecipeFilters';
+import { recipesForFilter, type RecipeFilter } from '../raw/recipeLibrary';
 import { ShutterButton } from '../components/ShutterButton';
 import { TactileDial } from '../components/TactileDial';
+import {
+  MachinedChassisBackdrop,
+  ViewfinderOpticalReticles,
+} from '../components/TactileMaterials';
 import { useObtura } from '../state/store';
 import type { ActiveDial, ShootingMode } from '../state/types';
 import { getSceneImage } from '../theme/assets';
@@ -37,32 +50,38 @@ const GUIDE_ORDER: CompositionGuide[] = [
 ];
 
 const GUIDE_LABELS: Record<CompositionGuide, string> = {
-  thirds: '3×3',
-  'golden-spiral': 'φ Espiral',
+  thirds: 'Terços',
+  'golden-spiral': 'Espiral',
   'dynamic-symmetry': 'Simetria',
-  center: 'Mira',
-  none: 'Sem Guia',
+  center: 'Centro',
+  none: 'Sem guia',
 };
 
 const ASPECT_ORDER: AspectRatio[] = ['4:3', '3:2', '16:9', '65:24'];
 
 const MODE_ITEMS: { id: ShootingMode; label: string }[] = [
-  { id: 'pro', label: 'PRO' },
-  { id: 'snap', label: 'RUA SNAP' },
-  { id: 'dual', label: 'DUAL' },
-  { id: 'raw50', label: 'RAW 50MP' },
-  { id: 'night', label: 'NOITE' },
-  { id: 'aeb', label: 'AEB' },
+  { id: 'pro', label: 'Foto única' },
+  { id: 'snap', label: 'Rua rápida' },
+  { id: 'dual', label: 'Duas câmeras' },
+  { id: 'raw50', label: 'RAW 50 MP' },
+  { id: 'night', label: 'Noturna' },
+  { id: 'aeb', label: 'Exposições múltiplas' },
 ];
 
-const LENS_ITEMS: { id: LensId; badge: string; mm: string }[] = [
-  { id: 'ultrawide', badge: '0.6x', mm: '13mm' },
-  { id: 'wide', badge: '1x', mm: '24mm' },
-  { id: 'tele3x', badge: '3x', mm: '69mm' },
-  { id: 'front', badge: 'FR', mm: '26mm' },
+const LENS_ITEMS: { id: LensId; badge: string; label: string; mm: string }[] = [
+  { id: 'ultrawide', badge: '0,6×', label: 'Grande angular', mm: '13 mm' },
+  { id: 'wide', badge: '1×', label: 'Principal', mm: '24 mm' },
+  { id: 'tele3x', badge: '3×', label: 'Teleobjetiva', mm: '69 mm' },
+  { id: 'front', badge: 'Frontal', label: 'Frontal', mm: '26 mm' },
 ];
 
-export const CameraScreen: React.FC = () => {
+interface CameraScreenProps {
+  landscape: boolean;
+  level: ViewfinderLevel;
+  onSelectLevel: (level: ViewfinderLevel) => void;
+}
+
+export const CameraScreen: React.FC<CameraScreenProps> = ({ landscape, level, onSelectLevel }) => {
   const {
     cameraSettings,
     updateCameraSettings,
@@ -85,20 +104,35 @@ export const CameraScreen: React.FC = () => {
     coachTips,
     allRecipes,
     activeRecipe,
+    rawStudioAdjustments,
     selectRecipe,
     visibleCaptures,
     isSecureLockScreen,
     setSelectedPhotoId,
     setActiveTab,
     academy,
-    syncPrefs,
   } = useObtura();
 
+  const [recipeFilter, setRecipeFilter] = React.useState<RecipeFilter>('featured');
+  const visibleRecipes = recipesForFilter(allRecipes, recipeFilter, activeRecipe.id);
   const lastCapture = visibleCaptures[0];
   const activeSpot = academy.activeSpotId ? getPhotoSpotById(academy.activeSpotId) : undefined;
   const activeMission = academy.activeMissionId
     ? getMissionById(academy.activeMissionId) ?? getQuickMissionById(academy.activeMissionId)
     : undefined;
+
+  const pro = level === 'pro';
+  const guided = level !== 'essential';
+  const visibleHud = {
+    ...hud,
+    guide: guided || activeSpot || activeMission ? hud.guide : ('none' as const),
+    showLevel: guided && hud.showLevel,
+    showPeaking: pro && hud.showPeaking,
+    showZebra: pro && hud.showZebra,
+  };
+  const visibleDial = activeDial && canAdjustDial(level, activeDial) ? activeDial : null;
+  const levelDescription = VIEWFINDER_LEVELS.find((item) => item.id === level)?.description;
+  const hasOverrides = !guided && hasCaptureOverrides(cameraSettings);
 
   const cycleGuide = () => {
     const idx = GUIDE_ORDER.indexOf(hud.guide);
@@ -107,19 +141,27 @@ export const CameraScreen: React.FC = () => {
   };
 
   const cycleAspect = () => {
+    triggerMechanicalHaptic('dial_tick');
     const idx = ASPECT_ORDER.indexOf(cameraSettings.aspectRatio);
     const next = ASPECT_ORDER[(idx + 1) % ASPECT_ORDER.length];
     updateCameraSettings({ aspectRatio: next });
   };
 
   const toggleFormat = () => {
+    triggerMechanicalHaptic('dial_major');
     updateCameraSettings({
       captureFormat: cameraSettings.captureFormat === 'raw+jpeg' ? 'jpeg' : 'raw+jpeg',
     });
   };
 
   const toggleDial = (dial: Exclude<ActiveDial, null>) => {
+    triggerMechanicalHaptic(activeDial === dial ? 'dial_tick' : 'dial_major');
     setActiveDial(activeDial === dial ? null : dial);
+  };
+
+  const formatLux = (lux: number): string => {
+    if (lux >= 1000) return `${(lux / 1000).toFixed(1)}k lx`;
+    return `${Math.round(lux)} lx`;
   };
 
   const getCurrentDialValue = (): number | 'auto' => {
@@ -163,7 +205,7 @@ export const CameraScreen: React.FC = () => {
     },
     {
       id: 'shutter',
-      label: 'S',
+      label: 'Tempo',
       value:
         cameraSettings.shutterSpeedSec === 'auto'
           ? `A ${formatShutterSpeed(telemetry.effectiveShutterSec)}`
@@ -172,7 +214,7 @@ export const CameraScreen: React.FC = () => {
     },
     {
       id: 'ev',
-      label: 'EV',
+      label: pro ? 'Exposição' : 'Brilho',
       value:
         cameraSettings.evCompensation > 0
           ? `+${cameraSettings.evCompensation.toFixed(1)}`
@@ -181,7 +223,7 @@ export const CameraScreen: React.FC = () => {
     },
     {
       id: 'focus',
-      label: 'MF',
+      label: 'Foco',
       value:
         cameraSettings.focusDistanceMeters === 'auto'
           ? 'AF-C'
@@ -192,7 +234,7 @@ export const CameraScreen: React.FC = () => {
     },
     {
       id: 'wb',
-      label: 'WB',
+      label: pro ? 'Balanço de branco' : 'Tom',
       value:
         cameraSettings.whiteBalanceKelvin === 'auto'
           ? `A ${Math.round(telemetry.effectiveKelvin / 100) * 100}K`
@@ -201,21 +243,40 @@ export const CameraScreen: React.FC = () => {
     },
   ];
 
+  const resetCapture = () => {
+    applyShootingMode('pro');
+    updateCameraSettings(AUTOMATIC_CAPTURE);
+  };
+
+  const renderToggle = (
+    label: string,
+    checked: boolean,
+    onPress: () => void,
+  ) => (
+    <Pressable
+      onPress={onPress}
+      accessibilityRole="switch"
+      accessibilityState={{ checked }}
+      style={[styles.toolChip, checked && styles.toolChipActive]}
+    >
+      <Text style={[styles.toolChipText, checked && styles.toolChipTextActive]}>{label}</Text>
+    </Pressable>
+  );
+
   return (
-    <View style={styles.root}>
-      {/* Optical Viewfinder Area */}
-      <View style={styles.viewfinderWrap}>
+    <View style={[styles.root, landscape && styles.landscapeRoot]} testID={landscape ? 'camera-landscape' : 'camera-portrait'}>
+      <View style={styles.viewfinderWrap} testID="camera-viewfinder">
         <ProViewfinderCanvas
           sceneId={activeSceneId}
           settings={cameraSettings}
-          adjustments={activeRecipe.adjustments}
+          adjustments={rawStudioAdjustments}
           exposureDeltaEv={telemetry.exposureDeltaEv ?? 0}
           effectiveKelvin={telemetry.effectiveKelvin}
           highlightClippingPct={telemetry.highlightClippingPct}
           focusSharpnessScore={telemetry.focusSharpnessScore}
           rollDeg={orientation.rollDeg}
           pitchDeg={orientation.pitchDeg}
-          hud={hud}
+          hud={visibleHud}
           tapFocusPoint={tapFocusPoint}
           shutterFlashing={shutterFlashing}
           onTapFocus={handleTapFocus}
@@ -223,72 +284,50 @@ export const CameraScreen: React.FC = () => {
           onSelectSecondaryLens={(secondaryLensId) => updateCameraSettings({ secondaryLensId })}
         />
 
-        {/* Top Optical HUD Overlay */}
-        <View style={[styles.topHud, { pointerEvents: 'box-none' }]}>
-          <View style={styles.topHudRow}>
-            {/* Left Badges: Format, Resolution, Aspect, Solar, Sync */}
-            <View style={styles.topBadgesCol}>
-              <View style={styles.badgeStrip}>
-                <Pressable onPress={toggleFormat} style={styles.hudChip}>
-                  <Text style={styles.hudChipAmber}>
-                    {cameraSettings.captureFormat === 'raw+jpeg' ? 'DNG+JPG 12b' : 'JPEG 8b'}
-                  </Text>
-                </Pressable>
-                {cameraSettings.resolutionMode === '50mp' && (
-                  <View style={[styles.hudChip, styles.hudChipCrimson]}>
-                    <Text style={styles.hudChipCrimsonText}>50MP</Text>
-                  </View>
-                )}
-                {cameraSettings.bracketingMode !== 'off' && (
-                  <View style={[styles.hudChip, styles.hudChipAmberBorder]}>
-                    <Text style={styles.hudChipAmber}>AEB ±2EV</Text>
-                  </View>
-                )}
-                <Pressable onPress={cycleAspect} style={styles.hudChip}>
-                  <Text style={styles.hudChipText}>
-                    {cameraSettings.aspectRatio === '65:24' ? 'XPAN 65:24' : cameraSettings.aspectRatio}
-                  </Text>
-                </Pressable>
-                <Pressable
-                  onPress={() => setActiveTab('sync')}
-                  style={styles.hudChip}
-                >
+        <ViewfinderOpticalReticles />
+
+        <View style={styles.topHud} pointerEvents="box-none">
+          <View style={styles.topHudRow} pointerEvents="box-none">
+            <View style={styles.topBadgesCol} pointerEvents="box-none">
+              {simulatedViewfinder && (
+                <Text style={[styles.statusTag, styles.previewTag]}>SIMULAÇÃO</Text>
+              )}
+              {pro && (
+                <View style={styles.topPlateLcd}>
                   <View
                     style={[
-                      styles.syncDot,
+                      styles.topPlateLed,
                       {
-                        backgroundColor: syncPrefs.connected ? COLORS.emerald : COLORS.amber,
+                        backgroundColor:
+                          cameraSettings.captureFormat === 'raw+jpeg'
+                            ? COLORS.crimson
+                            : COLORS.emerald,
                       },
                     ]}
                   />
-                  <Text style={styles.hudChipText}>
-                    {syncPrefs.connected ? 'Tailscale' : 'Local'}
-                  </Text>
-                </Pressable>
-              </View>
-
-              {/* São Paulo Sun/Light Phase + Active Spot/Mission */}
-              <View style={styles.badgeStrip}>
-                <View style={styles.sunPill}>
-                  <Text style={styles.sunPillText}>
-                    LUZ · {sunlight.phaseLabelPtBr} · {sunlight.activeWindowLabel}
+                  <Text style={styles.topPlateText}>
+                    {cameraSettings.captureFormat === 'raw+jpeg' ? 'RAW+JPG' : 'JPEG'}
+                    {' · '}{cameraSettings.aspectRatio}
+                    {cameraSettings.resolutionMode === '50mp' ? ' · 50MP' : ''}
+                    {typeof orientation.ambientLux === 'number'
+                      ? ` · ${formatLux(orientation.ambientLux)}`
+                      : ''}
                   </Text>
                 </View>
-                {(activeSpot || activeMission) && (
-                  <Pressable
-                    onPress={() => setActiveTab('academy')}
-                    style={styles.missionPill}
-                  >
-                    <Text style={styles.missionPillText} numberOfLines={1}>
-                      ◎ {activeSpot ? activeSpot.name : activeMission?.title}
-                    </Text>
-                  </Pressable>
-                )}
-              </View>
+              )}
+              {guided && simulatedViewfinder && (
+                <Text style={styles.statusTag}>Luz simulada · {sunlight.phaseLabelPtBr}</Text>
+              )}
+              {(activeSpot || activeMission) && !isSecureLockScreen && (
+                <Pressable onPress={() => setActiveTab('academy')} style={styles.missionPill}>
+                  <Text style={styles.missionPillText} numberOfLines={1}>
+                    {activeSpot?.name ?? activeMission?.title}
+                  </Text>
+                </Pressable>
+              )}
             </View>
 
-            {/* Right Live RGB+Luma Histogram */}
-            {hud.showHistogram && (
+            {pro && hud.showHistogram && (
               <HistogramSvg
                 luma={telemetry.lumaHistogram}
                 red={telemetry.redHistogram}
@@ -301,217 +340,230 @@ export const CameraScreen: React.FC = () => {
               />
             )}
           </View>
+        </View>
 
-          {/* Instrument Toggles + Scene Switcher */}
-          <View style={styles.instrumentRow}>
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={styles.instrumentScroll}
-            >
-              <Pressable onPress={cycleGuide} style={[styles.toolChip, hud.guide !== 'none' && styles.toolChipActive]}>
-                <Text style={[styles.toolChipText, hud.guide !== 'none' && styles.toolChipTextActive]}>
-                  Guia: {GUIDE_LABELS[hud.guide]}
-                </Text>
-              </Pressable>
-              <Pressable onPress={() => toggleHud('showZebra')} style={[styles.toolChip, hud.showZebra && styles.toolChipCrimson]}>
-                <Text style={[styles.toolChipText, hud.showZebra && styles.toolChipCrimsonText]}>Zebra</Text>
-              </Pressable>
-              <Pressable onPress={() => toggleHud('showPeaking')} style={[styles.toolChip, hud.showPeaking && styles.toolChipCyan]}>
-                <Text style={[styles.toolChipText, hud.showPeaking && styles.toolChipCyanText]}>Peaking</Text>
-              </Pressable>
-              <Pressable onPress={() => toggleHud('showLevel')} style={[styles.toolChip, hud.showLevel && styles.toolChipActive]}>
-                <Text style={[styles.toolChipText, hud.showLevel && styles.toolChipTextActive]}>Nível</Text>
-              </Pressable>
-              <Pressable onPress={() => toggleHud('showHistogram')} style={[styles.toolChip, hud.showHistogram && styles.toolChipActive]}>
-                <Text style={[styles.toolChipText, hud.showHistogram && styles.toolChipTextActive]}>Hist</Text>
-              </Pressable>
-              <Pressable onPress={() => toggleHud('showCoach')} style={[styles.toolChip, hud.showCoach && styles.toolChipActive]}>
-                <Text style={[styles.toolChipText, hud.showCoach && styles.toolChipTextActive]}>Coach</Text>
-              </Pressable>
-            </ScrollView>
+        {guided && hud.showCoach && coachTips.length > 0 && (
+          <View style={styles.viewfinderFooter} pointerEvents="box-none">
+            <CoachBanner tip={coachTips[0]} onApplyPatch={updateCameraSettings} />
           </View>
-        </View>
-
-        {/* Bottom-of-Viewfinder Demo Scene Switcher + Live Coach */}
-        <View style={[styles.viewfinderFooter, { pointerEvents: 'box-none' }]}>
-          {simulatedViewfinder && <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={styles.sceneSwitcher}
-          >
-            <Text style={styles.sceneTagLabel}>CENA:</Text>
-            {VIEWFINDER_SCENES.map((sc) => {
-              const active = sc.id === activeSceneId;
-              const shortTitle = sc.title.split('·')[0].trim();
-              return (
-                <Pressable
-                  key={sc.id}
-                  onPress={() => setActiveSceneId(sc.id)}
-                  style={[styles.scenePill, active && styles.scenePillActive]}
-                >
-                  <Text style={[styles.scenePillText, active && styles.scenePillTextActive]}>
-                    {shortTitle}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </ScrollView>}
-
-          {hud.showCoach && coachTips.length > 0 && (
-            <CoachBanner
-              tip={coachTips[0]}
-              onApplyPatch={(patch) => updateCameraSettings(patch)}
-            />
-          )}
-        </View>
+        )}
       </View>
 
-      {/* Thumb-Zone Precision Control Deck */}
-      <View style={styles.controlDeck}>
-        {/* Expanded Mechanical Rotary Dial */}
-        {activeDial && (
-          <TactileDial
-            dial={activeDial}
-            lensId={cameraSettings.lensId}
-            currentValue={getCurrentDialValue()}
-            onSelectValue={handleDialSelect}
-            onClose={() => setActiveDial(null)}
-          />
+      <View style={[styles.controlDeck, landscape && styles.landscapeDeck]} testID="camera-controls">
+        <MachinedChassisBackdrop variant="leatherette" topHighlight={!landscape} showScrews={!landscape} />
+        {!isSecureLockScreen && (
+          <View style={styles.levelBar} accessibilityRole="tablist" accessibilityLabel="Nível de controle da câmera">
+            {VIEWFINDER_LEVELS.map((item) => (
+              <Pressable
+                key={item.id}
+                onPress={() => {
+                  if (item.id === level) return;
+                  triggerMechanicalHaptic('dial_major');
+                  setActiveDial(null);
+                  onSelectLevel(item.id);
+                }}
+                accessibilityRole="tab"
+                accessibilityState={{ selected: level === item.id }}
+                accessibilityHint={item.description}
+                style={[styles.levelButton, level === item.id && styles.levelButtonActive]}
+              >
+                <Text style={[styles.levelLabel, level === item.id && styles.levelLabelActive]}>
+                  {item.label}
+                </Text>
+              </Pressable>
+            ))}
+          </View>
         )}
 
-        {/* Quick Film Recipe Selector Strip */}
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.recipeStrip}
-        >
-          {allRecipes.map((rec) => {
-            const active = rec.id === activeRecipe.id;
-            return (
-              <Pressable
-                key={rec.id}
-                onPress={() => selectRecipe(rec.id)}
-                style={[styles.recipeChip, active && styles.recipeChipActive]}
-              >
-                <View style={styles.recipeSwatchDots}>
-                  <View style={[styles.swatchDot, { backgroundColor: rec.swatches[1] }]} />
-                  <View style={[styles.swatchDot, { backgroundColor: rec.swatches[2] }]} />
+        {guided ? (
+          <ScrollView
+            style={landscape ? styles.landscapeOptions : styles.portraitOptions}
+            contentContainerStyle={styles.optionsContent}
+            keyboardShouldPersistTaps="handled"
+            nestedScrollEnabled
+          >
+            <Text style={styles.assistText}>{levelDescription}</Text>
+
+            <View style={styles.paramRow}>
+              {paramPills.filter(({ id }) => canAdjustDial(level, id)).map((param) => {
+                const isOpen = visibleDial === param.id;
+                return (
+                  <Pressable
+                    key={param.id}
+                    onPress={() => toggleDial(param.id)}
+                    accessibilityRole="button"
+                    accessibilityState={{ expanded: isOpen }}
+                    accessibilityLabel={`${param.label}: ${param.value}`}
+                    style={[
+                      styles.paramPill,
+                      isOpen && styles.paramPillOpen,
+                      param.isManual && !isOpen && styles.paramPillManual,
+                    ]}
+                  >
+                    <View style={styles.paramHeaderRow}>
+                      {(isOpen || param.isManual) && <View style={styles.paramManualLed} />}
+                      <Text style={[styles.paramLabel, isOpen && styles.paramLabelOpen]}>{param.label}</Text>
+                    </View>
+                    <Text style={[styles.paramValue, (isOpen || param.isManual) && styles.paramValueAmber]}>
+                      {param.value}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+
+            {visibleDial && (
+              <TactileDial
+                dial={visibleDial}
+                lensId={cameraSettings.lensId}
+                currentValue={getCurrentDialValue()}
+                onSelectValue={handleDialSelect}
+                onClose={() => setActiveDial(null)}
+              />
+            )}
+
+            <View style={styles.toolRow}>
+              <Pressable onPress={cycleGuide} accessibilityRole="button" style={styles.toolChip}>
+                <Text style={styles.toolChipText}>Guia · {GUIDE_LABELS[hud.guide]}</Text>
+              </Pressable>
+              {renderToggle('Nível', hud.showLevel, () => toggleHud('showLevel'))}
+              {renderToggle('Dicas', hud.showCoach, () => toggleHud('showCoach'))}
+              {pro && renderToggle('Histograma', hud.showHistogram, () => toggleHud('showHistogram'))}
+              {pro && renderToggle('Zebra', hud.showZebra, () => toggleHud('showZebra'))}
+              {pro && renderToggle('Realce de foco', hud.showPeaking, () => toggleHud('showPeaking'))}
+            </View>
+
+            {pro && (
+              <>
+                <View style={styles.toolRow}>
+                  <Pressable onPress={toggleFormat} accessibilityRole="button" style={styles.toolChip}>
+                    <Text style={styles.toolChipText}>
+                      Formato · {cameraSettings.captureFormat === 'raw+jpeg' ? 'RAW + JPEG' : 'JPEG'}
+                    </Text>
+                  </Pressable>
+                  <Pressable onPress={cycleAspect} accessibilityRole="button" style={styles.toolChip}>
+                    <Text style={styles.toolChipText}>Proporção · {cameraSettings.aspectRatio}</Text>
+                  </Pressable>
                 </View>
-                <Text style={[styles.recipeCode, active && styles.recipeCodeActive]}>
-                  {rec.slot ?? rec.shortCode}
-                </Text>
-              </Pressable>
-            );
-          })}
-        </ScrollView>
+                <View style={styles.toolRow}>
+                  {MODE_ITEMS.map((mode) => {
+                    const active = shootingMode === mode.id;
+                    return (
+                      <Pressable
+                        key={mode.id}
+                        onPress={() => applyShootingMode(mode.id)}
+                        accessibilityRole="button"
+                        accessibilityState={{ selected: active }}
+                        style={[styles.toolChip, active && styles.toolChipActive]}
+                      >
+                        <Text style={[styles.toolChipText, active && styles.toolChipTextActive]}>{mode.label}</Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              </>
+            )}
 
-        {/* S24 Lens Strip + Shooting Mode Strip */}
-        <View style={styles.lensModeRow}>
-          <View style={styles.lensCluster}>
-            {LENS_ITEMS.map((lens) => {
-              const active = cameraSettings.lensId === lens.id;
-              return (
-                <Pressable
-                  key={lens.id}
-                  onPress={() => updateCameraSettings({ lensId: lens.id })}
-                  style={[styles.lensBtn, active && styles.lensBtnActive]}
-                >
-                  <Text style={[styles.lensBadge, active && styles.lensBadgeActive]}>
-                    {lens.badge}
-                  </Text>
-                  <Text style={[styles.lensMm, active && styles.lensMmActive]}>
-                    {lens.mm}
-                  </Text>
-                </Pressable>
-              );
-            })}
-            <Pressable
-              onPress={() =>
-                applyShootingMode(cameraSettings.dualCamEnabled ? 'pro' : 'dual')
-              }
-              style={[styles.lensBtn, cameraSettings.dualCamEnabled && styles.lensBtnDual]}
-            >
-              <Text
-                style={[
-                  styles.lensBadge,
-                  cameraSettings.dualCamEnabled && styles.lensBadgeDual,
-                ]}
-              >
-                DUAL
-              </Text>
-              <Text
-                style={[
-                  styles.lensMm,
-                  cameraSettings.dualCamEnabled && styles.lensBadgeDual,
-                ]}
-              >
-                {S24_LENS_SPECS[cameraSettings.secondaryLensId].equiv35mm}mm
-              </Text>
-            </Pressable>
+            <Text style={styles.optionHeading}>Aparência da foto</Text>
+            <RecipeFilters value={recipeFilter} onChange={setRecipeFilter} />
+            {visibleRecipes.length === 0 && (
+              <Text style={styles.optionHeading}>Suas receitas salvas aparecem aqui.</Text>
+            )}
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.recipeStrip}>
+              {visibleRecipes.map((recipe) => {
+                const active = recipe.id === activeRecipe.id;
+                return (
+                  <Pressable
+                    key={recipe.id}
+                    onPress={() => selectRecipe(recipe.id)}
+                    accessibilityRole="button"
+                    accessibilityLabel={recipe.name}
+                    accessibilityState={{ selected: active }}
+                    style={[styles.recipeChip, active && styles.recipeChipActive]}
+                  >
+                    <View style={styles.recipeSwatchDots}>
+                      <View style={[styles.swatchDot, { backgroundColor: recipe.swatches[1] }]} />
+                      <View style={[styles.swatchDot, { backgroundColor: recipe.swatches[2] }]} />
+                    </View>
+                    <Text style={[styles.recipeCode, active && styles.recipeCodeActive]}>
+                      {pro ? recipe.slot ?? recipe.shortCode : recipe.name}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+
+            {simulatedViewfinder && (
+              <>
+                <Text style={styles.optionHeading}>Cenas para praticar</Text>
+                <View style={styles.toolRow}>
+                  {VIEWFINDER_SCENES.map((scene) => {
+                    const active = scene.id === activeSceneId;
+                    return (
+                      <Pressable
+                        key={scene.id}
+                        onPress={() => setActiveSceneId(scene.id)}
+                        accessibilityRole="button"
+                        accessibilityState={{ selected: active }}
+                        style={[styles.toolChip, active && styles.toolChipActive]}
+                      >
+                        <Text style={[styles.toolChipText, active && styles.toolChipTextActive]}>
+                          {scene.title.split('·')[0].trim()}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              </>
+            )}
+          </ScrollView>
+        ) : (
+          <View style={[styles.essentialHelp, landscape && styles.landscapeHelp]}>
+            {hasOverrides ? (
+              <Pressable onPress={resetCapture} accessibilityRole="button" style={styles.toolChip}>
+                <Text style={styles.toolChipText}>Voltar ao automático</Text>
+              </Pressable>
+            ) : (
+              <Text style={styles.assistText}>{levelDescription}</Text>
+            )}
           </View>
-        </View>
+        )}
 
-        {/* Parameter Readout Pills (ISO, S, EV, MF, WB) */}
-        <View style={styles.paramRow}>
-          {paramPills.map((p) => {
-            const isOpen = activeDial === p.id;
+        <View style={styles.lensCluster} accessibilityLabel="Lentes">
+          {LENS_ITEMS.map((lens) => {
+            const active = cameraSettings.lensId === lens.id;
             return (
               <Pressable
-                key={p.id}
-                onPress={() => toggleDial(p.id)}
-                style={[
-                  styles.paramPill,
-                  isOpen && styles.paramPillOpen,
-                  p.isManual && !isOpen && styles.paramPillManual,
-                ]}
+                key={lens.id}
+                onPress={() => {
+                  if (cameraSettings.lensId !== lens.id) {
+                    triggerMechanicalHaptic('lens_bayonet');
+                    updateCameraSettings({ lensId: lens.id });
+                  }
+                }}
+                accessibilityRole="button"
+                accessibilityState={{ selected: active }}
+                accessibilityLabel={`${lens.label}, ${lens.badge}`}
+                style={[styles.lensBtn, active && styles.lensBtnActive]}
               >
-                <Text style={[styles.paramLabel, isOpen && styles.paramLabelOpen]}>
-                  {p.label}
-                </Text>
-                <Text
-                  style={[
-                    styles.paramValue,
-                    (isOpen || p.isManual) && styles.paramValueAmber,
-                  ]}
-                  numberOfLines={1}
-                >
-                  {p.value}
-                </Text>
+                <View style={styles.lensBadgeRow}>
+                  {active && <View style={styles.bayonetIndexDot} />}
+                  <Text style={[styles.lensBadge, active && styles.lensBadgeActive]}>{lens.badge}</Text>
+                </View>
+                {pro && <Text style={styles.lensMm}>{lens.mm}</Text>}
               </Pressable>
             );
           })}
         </View>
 
-        {/* Mode Strip */}
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.modeStrip}
-        >
-          {MODE_ITEMS.map((m) => {
-            const active = shootingMode === m.id;
-            return (
-              <Pressable
-                key={m.id}
-                onPress={() => applyShootingMode(m.id)}
-                style={[styles.modePill, active && styles.modePillActive]}
-              >
-                <Text style={[styles.modeText, active && styles.modeTextActive]}>
-                  {m.label}
-                </Text>
-              </Pressable>
-            );
-          })}
-        </ScrollView>
-
-        {/* Bottom Machined Shutter Bar */}
         <View style={styles.shutterBar}>
           <Pressable
             onPress={() => {
               if (lastCapture) setSelectedPhotoId(lastCapture.id);
               setActiveTab('roll');
             }}
+            accessibilityRole="button"
+            accessibilityLabel={lastCapture ? 'Abrir última foto' : 'Abrir rolo de fotos'}
             style={styles.lastThumbWrap}
           >
             {lastCapture ? (
@@ -520,11 +572,8 @@ export const CameraScreen: React.FC = () => {
                 style={styles.lastThumbImg}
               />
             ) : (
-              <View style={styles.lastThumbEmpty} />
+              <Text style={styles.shortcutText}>Rolo</Text>
             )}
-            <View style={styles.thumbCountBadge}>
-              <Text style={styles.thumbCountText}>{visibleCaptures.length}</Text>
-            </View>
           </Pressable>
 
           <ShutterButton
@@ -534,17 +583,21 @@ export const CameraScreen: React.FC = () => {
             isAeb={cameraSettings.bracketingMode !== 'off'}
           />
 
-          <Pressable
-            onPress={() => setActiveTab('raw')}
-            style={[styles.rawShortcutBtn, isSecureLockScreen && { opacity: 0.45 }]}
-          >
-            <Text style={styles.rawShortcutTitle}>
-              {isSecureLockScreen ? 'BLOQ.' : 'LAB RAW'}
-            </Text>
-            <Text style={styles.rawShortcutSub} numberOfLines={1}>
-              {activeRecipe.shortCode}
-            </Text>
-          </Pressable>
+          {isSecureLockScreen ? (
+            <View style={styles.shortcutPlaceholder} />
+          ) : (
+            <Pressable
+              onPress={() => {
+                triggerMechanicalHaptic('dial_tick');
+                setActiveTab(pro ? 'raw' : 'academy');
+              }}
+              accessibilityRole="button"
+              style={styles.shortcutKeycap}
+            >
+              <Text style={styles.shortcutMicro}>{pro ? 'DARKROOM' : 'ESCOLA'}</Text>
+              <Text style={styles.shortcutText}>{pro ? 'Lab RAW' : 'Academia'}</Text>
+            </Pressable>
+          )}
         </View>
       </View>
     </View>
@@ -556,18 +609,22 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: COLORS.obsidian,
   },
+  landscapeRoot: {
+    flexDirection: 'row',
+  },
   viewfinderWrap: {
     flex: 1,
-    minHeight: 280,
     position: 'relative',
+    minWidth: 0,
+    minHeight: 0,
     backgroundColor: '#050608',
+    overflow: 'hidden',
   },
   topHud: {
     position: 'absolute',
-    top: 8,
+    top: 10,
     left: 10,
     right: 10,
-    gap: 6,
     zIndex: 10,
   },
   topHudRow: {
@@ -578,192 +635,199 @@ const styles = StyleSheet.create({
   },
   topBadgesCol: {
     flex: 1,
-    gap: 5,
+    alignItems: 'flex-start',
+    gap: 6,
   },
-  badgeStrip: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 5,
-    alignItems: 'center',
-  },
-  hudChip: {
+  topPlateLcd: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
-    backgroundColor: COLORS.hudGlass,
+    gap: 6,
+    backgroundColor: 'rgba(8, 10, 14, 0.86)',
+    borderRadius: RADIUS.sm,
     borderWidth: 1,
-    borderColor: COLORS.borderHairline,
-    borderRadius: 6,
-    paddingHorizontal: 7,
-    paddingVertical: 3,
+    borderColor: 'rgba(255,255,255,0.16)',
+    borderTopColor: 'rgba(0,0,0,0.9)',
+    borderBottomColor: 'rgba(255,255,255,0.22)',
+    paddingHorizontal: 9,
+    paddingVertical: 5,
   },
-  hudChipAmberBorder: {
-    borderColor: COLORS.borderBrass,
-  },
-  hudChipCrimson: {
-    backgroundColor: COLORS.crimsonSoft,
-    borderColor: COLORS.crimson,
-  },
-  hudChipAmber: {
-    color: COLORS.amber,
-    fontSize: 9,
-    fontWeight: '800',
-    ...TABULAR_NUMS,
-  },
-  hudChipCrimsonText: {
-    color: COLORS.crimson,
-    fontSize: 9,
-    fontWeight: '800',
-    ...TABULAR_NUMS,
-  },
-  hudChipText: {
-    color: COLORS.textPrimary,
-    fontSize: 9,
-    fontWeight: '700',
-    ...TABULAR_NUMS,
-  },
-  syncDot: {
+  topPlateLed: {
     width: 6,
     height: 6,
     borderRadius: 3,
   },
-  sunPill: {
-    backgroundColor: 'rgba(245, 166, 35, 0.14)',
-    borderWidth: 1,
-    borderColor: 'rgba(245, 166, 35, 0.3)',
-    borderRadius: RADIUS.pill,
-    paddingHorizontal: 8,
-    paddingVertical: 2,
+  topPlateText: {
+    color: COLORS.textPrimary,
+    fontSize: 10,
+    fontWeight: '800',
+    letterSpacing: 0.4,
+    ...TABULAR_NUMS,
   },
-  sunPillText: {
-    color: COLORS.amber,
-    fontSize: 9,
+  statusTag: {
+    color: COLORS.textPrimary,
+    backgroundColor: COLORS.hudGlass,
+    borderRadius: RADIUS.sm,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    fontSize: 10,
     fontWeight: '700',
     ...TABULAR_NUMS,
   },
-  missionPill: {
-    backgroundColor: 'rgba(56, 189, 248, 0.14)',
-    borderWidth: 1,
-    borderColor: 'rgba(56, 189, 248, 0.35)',
-    borderRadius: RADIUS.pill,
-    paddingHorizontal: 8,
-    paddingVertical: 2,
-    maxWidth: 190,
-  },
-  missionPillText: {
-    color: COLORS.cyan,
-    fontSize: 9,
-    fontWeight: '700',
-  },
-  instrumentRow: {
-    flexDirection: 'row',
-  },
-  instrumentScroll: {
-    gap: 5,
-  },
-  toolChip: {
-    backgroundColor: COLORS.hudGlass,
-    borderWidth: 1,
-    borderColor: COLORS.borderSubtle,
-    borderRadius: RADIUS.pill,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-  },
-  toolChipActive: {
-    borderColor: COLORS.borderBrass,
-    backgroundColor: 'rgba(245, 166, 35, 0.16)',
-  },
-  toolChipCrimson: {
-    borderColor: COLORS.crimson,
-    backgroundColor: COLORS.crimsonSoft,
-  },
-  toolChipCyan: {
-    borderColor: COLORS.cyan,
-    backgroundColor: COLORS.cyanSoft,
-  },
-  toolChipText: {
-    color: COLORS.textSecondary,
-    fontSize: 9,
-    fontWeight: '700',
-  },
-  toolChipTextActive: {
+  previewTag: {
     color: COLORS.amber,
   },
-  toolChipCrimsonText: {
-    color: COLORS.crimson,
+  missionPill: {
+    backgroundColor: COLORS.hudGlass,
+    borderColor: COLORS.borderStrong,
+    borderWidth: 1,
+    borderRadius: RADIUS.sm,
+    paddingHorizontal: 8,
+    paddingVertical: 7,
+    minHeight: 36,
+    justifyContent: 'center',
+    maxWidth: '100%',
   },
-  toolChipCyanText: {
-    color: COLORS.cyan,
+  missionPillText: {
+    color: COLORS.textPrimary,
+    fontSize: 11,
+    fontWeight: '600',
   },
   viewfinderFooter: {
     position: 'absolute',
     left: 10,
     right: 10,
     bottom: 8,
-    gap: 6,
     zIndex: 9,
-  },
-  sceneSwitcher: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-  },
-  sceneTagLabel: {
-    color: COLORS.textMuted,
-    fontSize: 9,
-    fontWeight: '800',
-    backgroundColor: COLORS.hudGlass,
-    paddingHorizontal: 6,
-    paddingVertical: 3,
-    borderRadius: 4,
-  },
-  scenePill: {
-    backgroundColor: COLORS.hudGlass,
-    borderWidth: 1,
-    borderColor: COLORS.borderSubtle,
-    borderRadius: RADIUS.pill,
-    paddingHorizontal: 9,
-    paddingVertical: 3,
-  },
-  scenePillActive: {
-    backgroundColor: COLORS.textPrimary,
-    borderColor: COLORS.textPrimary,
-  },
-  scenePillText: {
-    color: COLORS.textSecondary,
-    fontSize: 10,
-    fontWeight: '700',
-  },
-  scenePillTextActive: {
-    color: COLORS.textInverse,
   },
   controlDeck: {
     backgroundColor: COLORS.chassis,
     borderTopWidth: 1,
-    borderTopColor: COLORS.borderHairline,
+    borderTopColor: COLORS.borderStrong,
     paddingHorizontal: 10,
-    paddingTop: 8,
-    paddingBottom: 8,
+    paddingVertical: 8,
     gap: 7,
+    overflow: 'hidden',
+    position: 'relative',
+  },
+  landscapeDeck: {
+    width: '34%',
+    minWidth: 230,
+    maxWidth: 310,
+    borderTopWidth: 0,
+    borderLeftWidth: 1,
+    borderLeftColor: COLORS.borderHairline,
+  },
+  levelBar: {
+    flexDirection: 'row',
+    gap: 3,
+    padding: 3.5,
+    borderRadius: RADIUS.md,
+    backgroundColor: '#07080B',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.11)',
+    borderTopColor: 'rgba(0,0,0,0.9)',
+    borderBottomColor: 'rgba(255,255,255,0.18)',
+  },
+  levelButton: {
+    flex: 1,
+    minHeight: 38,
+    paddingHorizontal: 3,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: RADIUS.sm,
+    borderWidth: 1,
+    borderColor: 'transparent',
+  },
+  levelButtonActive: {
+    backgroundColor: '#252B37',
+    borderColor: 'rgba(255,255,255,0.16)',
+    borderTopColor: 'rgba(255,255,255,0.32)',
+    borderBottomColor: 'rgba(0,0,0,0.85)',
+  },
+  levelLabel: {
+    color: COLORS.textSecondary,
+    textAlign: 'center',
+    fontWeight: '700',
+    fontSize: 12,
+  },
+  levelLabelActive: {
+    color: COLORS.amber,
+  },
+  essentialHelp: {
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  landscapeHelp: {
+    flex: 1,
+  },
+  assistText: {
+    color: COLORS.textSecondary,
+    textAlign: 'center',
+    fontSize: 12,
+    lineHeight: 16,
+  },
+  landscapeOptions: {
+    flex: 1,
+  },
+  portraitOptions: {
+    flexGrow: 0,
+    maxHeight: 178,
+  },
+  optionsContent: {
+    gap: 8,
+    paddingBottom: 2,
+  },
+  optionHeading: {
+    color: COLORS.textSecondary,
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  toolRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 5,
+  },
+  toolChip: {
+    backgroundColor: '#1B1F29',
+    borderColor: 'rgba(255,255,255,0.12)',
+    borderTopColor: 'rgba(255,255,255,0.24)',
+    borderBottomColor: 'rgba(0,0,0,0.82)',
+    borderWidth: 1,
+    borderRadius: RADIUS.sm,
+    paddingHorizontal: 9,
+    minHeight: 38,
+    justifyContent: 'center',
+  },
+  toolChipActive: {
+    borderColor: COLORS.borderBrass,
+    borderTopColor: 'rgba(245,166,35,0.55)',
+    backgroundColor: 'rgba(245,166,35,0.16)',
+  },
+  toolChipText: {
+    color: COLORS.textPrimary,
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  toolChipTextActive: {
+    color: COLORS.amber,
   },
   recipeStrip: {
     gap: 6,
-    paddingVertical: 1,
   },
   recipeChip: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    backgroundColor: COLORS.machined,
+    backgroundColor: COLORS.surface,
+    borderColor: COLORS.borderHairline,
     borderWidth: 1,
-    borderColor: COLORS.borderSubtle,
-    borderRadius: RADIUS.pill,
+    borderRadius: RADIUS.sm,
     paddingHorizontal: 9,
-    paddingVertical: 4,
+    minHeight: 38,
   },
   recipeChipActive: {
+    borderColor: COLORS.borderBrass,
     backgroundColor: COLORS.amberSoft,
-    borderColor: COLORS.amber,
   },
   recipeSwatchDots: {
     flexDirection: 'row',
@@ -775,190 +839,175 @@ const styles = StyleSheet.create({
     borderRadius: 3,
   },
   recipeCode: {
-    color: COLORS.textSecondary,
-    fontSize: 10,
-    fontWeight: '800',
-    ...TABULAR_NUMS,
+    color: COLORS.textPrimary,
+    fontSize: 11,
+    fontWeight: '600',
   },
   recipeCodeActive: {
     color: COLORS.amber,
   },
-  lensModeRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
   lensCluster: {
     flexDirection: 'row',
-    gap: 6,
-    backgroundColor: '#0B0D11',
-    borderRadius: RADIUS.pill,
-    borderWidth: 1,
-    borderColor: COLORS.borderSubtle,
+    gap: 3,
     padding: 3,
+    backgroundColor: '#07080B',
+    borderRadius: RADIUS.md,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.09)',
+    borderTopColor: 'rgba(0,0,0,0.85)',
   },
   lensBtn: {
-    paddingHorizontal: 11,
-    paddingVertical: 4,
-    borderRadius: RADIUS.pill,
+    flex: 1,
+    minHeight: 40,
+    paddingHorizontal: 2,
+    borderRadius: RADIUS.sm,
     alignItems: 'center',
-    flexDirection: 'row',
-    gap: 4,
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: 'transparent',
   },
   lensBtnActive: {
-    backgroundColor: COLORS.elevated,
-    borderWidth: 1,
+    backgroundColor: '#1F242F',
     borderColor: COLORS.borderBrass,
+    borderTopColor: 'rgba(255,255,255,0.22)',
   },
-  lensBtnDual: {
-    backgroundColor: COLORS.cyanSoft,
-    borderWidth: 1,
-    borderColor: COLORS.cyan,
+  lensBadgeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  bayonetIndexDot: {
+    width: 4.5,
+    height: 4.5,
+    borderRadius: 2.5,
+    backgroundColor: COLORS.crimson,
   },
   lensBadge: {
     color: COLORS.textPrimary,
-    fontSize: 10,
-    fontWeight: '800',
+    fontSize: 12,
+    fontWeight: '700',
     ...TABULAR_NUMS,
   },
   lensBadgeActive: {
     color: COLORS.amber,
   },
-  lensBadgeDual: {
-    color: COLORS.cyan,
-  },
   lensMm: {
-    color: COLORS.textMuted,
-    fontSize: 9,
-    ...TABULAR_NUMS,
-  },
-  lensMmActive: {
     color: COLORS.textSecondary,
+    fontSize: 10,
+    ...TABULAR_NUMS,
   },
   paramRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: 5,
   },
   paramPill: {
-    flex: 1,
-    backgroundColor: COLORS.surface,
+    flexGrow: 1,
+    flexBasis: 62,
+    minHeight: 44,
+    backgroundColor: '#0A0C11',
     borderWidth: 1,
-    borderColor: COLORS.borderHairline,
+    borderColor: 'rgba(255,255,255,0.13)',
+    borderTopColor: 'rgba(0,0,0,0.9)',
+    borderBottomColor: 'rgba(255,255,255,0.2)',
     borderRadius: RADIUS.sm,
     paddingVertical: 5,
     paddingHorizontal: 4,
     alignItems: 'center',
+    justifyContent: 'center',
   },
   paramPillOpen: {
-    backgroundColor: COLORS.amberSoft,
+    backgroundColor: 'rgba(245, 166, 35, 0.16)',
     borderColor: COLORS.amber,
+    borderTopColor: 'rgba(245, 166, 35, 0.55)',
   },
   paramPillManual: {
-    borderColor: 'rgba(245, 166, 35, 0.28)',
+    borderColor: COLORS.borderBrass,
+  },
+  paramHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  paramManualLed: {
+    width: 4.5,
+    height: 4.5,
+    borderRadius: 2.5,
+    backgroundColor: COLORS.amber,
   },
   paramLabel: {
-    color: COLORS.textMuted,
-    fontSize: 8,
-    fontWeight: '800',
-    letterSpacing: 0.7,
+    color: COLORS.textSecondary,
+    textAlign: 'center',
+    fontSize: 10,
+    fontWeight: '700',
   },
   paramLabelOpen: {
     color: COLORS.amber,
   },
   paramValue: {
     color: COLORS.textPrimary,
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: '800',
-    marginTop: 1,
     ...TABULAR_NUMS,
   },
   paramValueAmber: {
-    color: COLORS.amber,
-  },
-  modeStrip: {
-    gap: 6,
-    justifyContent: 'center',
-    flexGrow: 1,
-  },
-  modePill: {
-    paddingHorizontal: 9,
-    paddingVertical: 3,
-    borderRadius: RADIUS.pill,
-  },
-  modePillActive: {
-    backgroundColor: 'rgba(245, 166, 35, 0.14)',
-  },
-  modeText: {
-    color: COLORS.textMuted,
-    fontSize: 10,
-    fontWeight: '800',
-    letterSpacing: 0.8,
-  },
-  modeTextActive: {
     color: COLORS.amber,
   },
   shutterBar: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 14,
-    paddingTop: 2,
+    gap: 7,
   },
   lastThumbWrap: {
-    width: 52,
-    height: 52,
-    borderRadius: 10,
-    borderWidth: 1.5,
-    borderColor: COLORS.borderStrong,
+    width: 58,
+    height: 54,
+    borderRadius: RADIUS.md,
+    backgroundColor: '#090B0E',
+    borderWidth: 2,
+    borderColor: '#3A4152',
+    borderTopColor: 'rgba(255,255,255,0.34)',
+    borderBottomColor: 'rgba(0,0,0,0.88)',
+    alignItems: 'center',
+    justifyContent: 'center',
     overflow: 'hidden',
-    position: 'relative',
-    backgroundColor: COLORS.machined,
+    padding: 2,
   },
   lastThumbImg: {
     width: '100%',
     height: '100%',
+    borderRadius: RADIUS.sm - 2,
   },
-  lastThumbEmpty: {
-    flex: 1,
-    backgroundColor: COLORS.machined,
+  shortcutPlaceholder: {
+    width: 72,
+    minHeight: 52,
   },
-  thumbCountBadge: {
-    position: 'absolute',
-    right: 3,
-    bottom: 3,
-    backgroundColor: 'rgba(9,10,12,0.85)',
-    borderRadius: 4,
-    paddingHorizontal: 4,
-    paddingVertical: 1,
-  },
-  thumbCountText: {
-    color: COLORS.textPrimary,
-    fontSize: 9,
-    fontWeight: '800',
-    ...TABULAR_NUMS,
-  },
-  rawShortcutBtn: {
-    width: 68,
-    height: 48,
-    borderRadius: RADIUS.sm,
-    backgroundColor: COLORS.machined,
+  shortcutKeycap: {
+    minWidth: 72,
+    minHeight: 50,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: RADIUS.md,
+    backgroundColor: '#1E232E',
     borderWidth: 1,
-    borderColor: COLORS.borderBrass,
+    borderColor: 'rgba(255,255,255,0.16)',
+    borderTopColor: 'rgba(255,255,255,0.32)',
+    borderBottomColor: 'rgba(0,0,0,0.88)',
     alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: 4,
+    gap: 1,
   },
-  rawShortcutTitle: {
+  shortcutMicro: {
     color: COLORS.amber,
-    fontSize: 9,
+    fontSize: 7.5,
     fontWeight: '800',
-    letterSpacing: 0.6,
-  },
-  rawShortcutSub: {
-    color: COLORS.textPrimary,
-    fontSize: 10,
-    fontWeight: '700',
-    marginTop: 2,
+    letterSpacing: 1,
     ...TABULAR_NUMS,
+  },
+  shortcutText: {
+    color: COLORS.textPrimary,
+    textAlign: 'center',
+    fontSize: 11,
+    fontWeight: '800',
   },
 });

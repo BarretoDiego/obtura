@@ -4,3 +4,7 @@
 server/target/
 !web/
 !web/**
+!app/
+!app/src/
+!app/src/raw/
+!app/src/raw/expanded-recipes.json

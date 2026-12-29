@@ -62,9 +62,7 @@ pub fn generate_xmp_sidecar(capture: &CaptureRecord, recipe: Option<&FilmRecipe>
         .filter(|s| !s.is_empty())
         .unwrap_or(&capture.lens_id);
     let physical_focal = meta.map(|m| m.physical_focal_mm as f64).unwrap_or(5.4);
-    let color_space = meta
-        .map(|m| m.color_space.as_str())
-        .unwrap_or("Display P3");
+    let color_space = meta.map(|m| m.color_space.as_str()).unwrap_or("Display P3");
 
     let recipe_id = capture
         .recipe_id
@@ -114,22 +112,26 @@ pub fn generate_xmp_sidecar(capture: &CaptureRecord, recipe: Option<&FilmRecipe>
     ));
 
     if let Some(m) = meta {
-        attrs.push(format!(
-            r#"exif:GPSLatitude="{}""#,
-            format_xmp_gps(m.latitude, 'N', 'S')
-        ));
-        attrs.push(format!(
-            r#"exif:GPSLongitude="{}""#,
-            format_xmp_gps(m.longitude, 'E', 'W')
-        ));
-        attrs.push(format!(
-            r#"exif:GPSAltitude="{}""#,
-            format_rational_decimal(m.altitude_meters.abs() as f64, 10)
-        ));
-        attrs.push(format!(
-            r#"exif:GPSAltitudeRef="{}""#,
-            if m.altitude_meters < 0.0 { "1" } else { "0" }
-        ));
+        if let (Some(latitude), Some(longitude)) = (m.latitude, m.longitude) {
+            attrs.push(format!(
+                r#"exif:GPSLatitude="{}""#,
+                format_xmp_gps(latitude, 'N', 'S')
+            ));
+            attrs.push(format!(
+                r#"exif:GPSLongitude="{}""#,
+                format_xmp_gps(longitude, 'E', 'W')
+            ));
+            if let Some(altitude) = m.altitude_meters {
+                attrs.push(format!(
+                    r#"exif:GPSAltitude="{}""#,
+                    format_rational_decimal(altitude.abs() as f64, 10)
+                ));
+                attrs.push(format!(
+                    r#"exif:GPSAltitudeRef="{}""#,
+                    if altitude < 0.0 { "1" } else { "0" }
+                ));
+            }
+        }
         attrs.push(format!(
             r#"exif:GPSImgDirection="{}""#,
             format_rational_decimal(m.compass_heading_deg as f64, 10)
@@ -143,10 +145,7 @@ pub fn generate_xmp_sidecar(capture: &CaptureRecord, recipe: Option<&FilmRecipe>
             attrs.push(format!(r#"photoshop:State="{}""#, xml_escape(&m.state)));
         }
         if !m.country.is_empty() {
-            attrs.push(format!(
-                r#"photoshop:Country="{}""#,
-                xml_escape(&m.country)
-            ));
+            attrs.push(format!(r#"photoshop:Country="{}""#, xml_escape(&m.country)));
         }
         let loc = if !m.spot_name.is_empty() {
             format!("{} ({})", m.spot_name, m.neighborhood)
@@ -154,10 +153,7 @@ pub fn generate_xmp_sidecar(capture: &CaptureRecord, recipe: Option<&FilmRecipe>
             m.neighborhood.clone()
         };
         if !loc.is_empty() {
-            attrs.push(format!(
-                r#"Iptc4xmpCore:Location="{}""#,
-                xml_escape(&loc)
-            ));
+            attrs.push(format!(r#"Iptc4xmpCore:Location="{}""#, xml_escape(&loc)));
         }
 
         // Custom Obtura telemetry & environment attributes
@@ -165,10 +161,7 @@ pub fn generate_xmp_sidecar(capture: &CaptureRecord, recipe: Option<&FilmRecipe>
             r#"obtura:SensorSize="{}""#,
             xml_escape(&m.sensor_size)
         ));
-        attrs.push(format!(
-            r#"obtura:BitDepth="{}""#,
-            xml_escape(&m.bit_depth)
-        ));
+        attrs.push(format!(r#"obtura:BitDepth="{}""#, xml_escape(&m.bit_depth)));
         attrs.push(format!(r#"obtura:EV100="{:.2}""#, m.ev100));
         attrs.push(format!(
             r#"obtura:MeteringMode="{}""#,
@@ -227,7 +220,10 @@ pub fn generate_xmp_sidecar(capture: &CaptureRecord, recipe: Option<&FilmRecipe>
 
     // Obtura RAW recipe + Camera Raw compatibility settings
     attrs.push(format!(r#"obtura:CaptureId="{}""#, xml_escape(&capture.id)));
-    attrs.push(format!(r#"obtura:Sha256="{}""#, xml_escape(&capture.sha256)));
+    attrs.push(format!(
+        r#"obtura:Sha256="{}""#,
+        xml_escape(&capture.sha256)
+    ));
     attrs.push(format!(
         r#"obtura:WhiteBalanceKelvin="{}""#,
         capture.white_balance_kelvin
@@ -248,9 +244,15 @@ pub fn generate_xmp_sidecar(capture: &CaptureRecord, recipe: Option<&FilmRecipe>
 
     if let Some(r) = recipe {
         let a = &r.adjustments;
-        attrs.push(format!(r#"crs:Temperature="{}""#, capture.white_balance_kelvin));
+        attrs.push(format!(
+            r#"crs:Temperature="{}""#,
+            capture.white_balance_kelvin
+        ));
         attrs.push(format!(r#"crs:Exposure2012="{:+.2}""#, a.exposure_ev));
-        attrs.push(format!(r#"crs:Contrast2012="{}""#, (a.contrast * 100.0).round() as i32));
+        attrs.push(format!(
+            r#"crs:Contrast2012="{}""#,
+            (a.contrast * 100.0).round() as i32
+        ));
         attrs.push(format!(
             r#"crs:Highlights2012="{}""#,
             (a.highlights * 100.0).round() as i32

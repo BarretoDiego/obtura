@@ -168,6 +168,21 @@
             <div class="histogram-box" id="histogramBox"></div>
           </section>
 
+          <!-- Instant Photographic Analysis -->
+          <section class="inspector-card" aria-labelledby="analysisHeading">
+            <div class="card-head">
+              <span class="section-label" id="analysisHeading">ANÁLISE FOTOGRÁFICA</span>
+              <span class="hist-stats tabular" id="analysisMeta">Rust · — ms</span>
+            </div>
+            <p class="recipe-desc">
+              Mede luz, cor, nitidez e ruído da captura e sugere ajustes práticos.
+            </p>
+            <button class="btn btn-secondary btn-full" id="analyzeBtn" type="button">Analisar foto</button>
+            <p class="recipe-desc analysis-status" id="analysisStatus" role="status" aria-live="polite"></p>
+            <p class="analysis-error hidden" id="analysisError" role="alert"></p>
+            <div class="analysis-result hidden" id="analysisResult"></div>
+          </section>
+
           <!-- Native Rust RAW & Film Recipe Engine -->
           <section class="inspector-card">
             <div class="card-head">

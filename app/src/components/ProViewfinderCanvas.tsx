@@ -1,6 +1,7 @@
 import React from 'react';
 import { requireNativeView } from 'expo';
 import {
+  AppState,
   Image,
   PermissionsAndroid,
   type ViewProps,
@@ -29,6 +30,7 @@ import { CompositionOverlay } from './CompositionOverlay';
 type CameraPreviewProps = ViewProps & {
   concurrentMode: boolean;
   aspectRatio: string;
+  lookJson: string;
   onTapFocus: (event: { nativeEvent: { x: number; y: number } }) => void;
 };
 
@@ -43,7 +45,13 @@ export const simulatedViewfinder =
 function HardwarePreview({
   settings,
   onTapFocus,
-}: Pick<ProViewfinderCanvasProps, 'settings' | 'onTapFocus'>) {
+  lookJson,
+}: Pick<ProViewfinderCanvasProps, 'settings' | 'onTapFocus'> & { lookJson: string }) {
+  const [appActive, setAppActive] = React.useState(AppState.currentState === 'active');
+  React.useEffect(() => {
+    const subscription = AppState.addEventListener('change', (state) => setAppActive(state === 'active'));
+    return () => subscription.remove();
+  }, []);
   const [state, setState] = React.useState<'loading' | 'ready' | 'denied' | 'unavailable'>(
     AndroidPreview ? 'loading' : 'unavailable',
   );
@@ -69,12 +77,14 @@ function HardwarePreview({
     if (AndroidPreview) void enableCamera();
   }, [enableCamera]);
 
+  if (!appActive) return null;
   if (state === 'ready' && AndroidPreview) {
     return (
       <AndroidPreview
         style={StyleSheet.absoluteFill}
         concurrentMode={settings.dualCamEnabled}
         aspectRatio={settings.aspectRatio}
+        lookJson={lookJson}
         onTapFocus={({ nativeEvent: { x, y } }) => onTapFocus(x, y)}
       />
     );
@@ -137,6 +147,10 @@ export const ProViewfinderCanvas: React.FC<ProViewfinderCanvasProps> = ({
 }) => {
   const scene = getSceneById(sceneId);
   const preview = buildCssFilterPreview(adjustments);
+  const lookJson = React.useMemo(
+    () => JSON.stringify({ adjustments }),
+    [adjustments],
+  );
 
   // Real-time optical physics preview
   const lensScale =
@@ -191,7 +205,9 @@ export const ProViewfinderCanvas: React.FC<ProViewfinderCanvasProps> = ({
 
   return (
     <Pressable style={styles.root} onPress={simulatedViewfinder ? handlePress : undefined}>
-      {!simulatedViewfinder && <HardwarePreview settings={settings} onTapFocus={onTapFocus} />}
+      {!simulatedViewfinder && (
+        <HardwarePreview settings={settings} onTapFocus={onTapFocus} lookJson={lookJson} />
+      )}
       {simulatedViewfinder && <>
       <Image
         source={getSceneImage(scene.id)}
@@ -404,6 +420,30 @@ export const ProViewfinderCanvas: React.FC<ProViewfinderCanvasProps> = ({
         </View>
       )}
 
+      {/* Native dual-camera selector (the native view renders the PiP preview) */}
+      {!simulatedViewfinder && settings.dualCamEnabled && (
+        <View style={styles.nativeDualBar} pointerEvents="box-none">
+          <Text style={styles.nativeDualLabel}>DUAL · {secondarySpec.equiv35mm}mm</Text>
+          {DUAL_SECONDARY_OPTIONS.filter((o) => o.id !== settings.lensId).map((opt) => {
+            const active = settings.secondaryLensId === opt.id;
+            return (
+              <Pressable
+                key={opt.id}
+                onPress={() => onSelectSecondaryLens(opt.id)}
+                style={[styles.nativeDualChip, active && styles.nativeDualChipActive]}
+              >
+                <Text style={[styles.nativeDualChipText, active && styles.nativeDualChipTextActive]}>
+                  {opt.label}
+                </Text>
+              </Pressable>
+            );
+          })}
+          <Pressable onPress={onSwapDualLenses} style={styles.nativeDualChip}>
+            <Text style={styles.nativeDualChipText}>Trocar</Text>
+          </Pressable>
+        </View>
+      )}
+
       {/* Mechanical Shutter Blackout Flash */}
       {shutterFlashing && <View style={styles.shutterFlash} pointerEvents="none" />}
     </Pressable>
@@ -534,6 +574,45 @@ const styles = StyleSheet.create({
     ...TABULAR_NUMS,
   },
   dualChipTextActive: {
+    color: COLORS.textInverse,
+  },
+  nativeDualBar: {
+    position: 'absolute',
+    left: 10,
+    bottom: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: 'rgba(11, 13, 18, 0.88)',
+    borderWidth: 1,
+    borderColor: 'rgba(56, 189, 248, 0.45)',
+    borderRadius: RADIUS.pill,
+    paddingHorizontal: 7,
+    paddingVertical: 4,
+    zIndex: 9,
+  },
+  nativeDualLabel: {
+    color: COLORS.cyan,
+    fontSize: 9,
+    fontWeight: '800',
+    ...TABULAR_NUMS,
+  },
+  nativeDualChip: {
+    paddingHorizontal: 7,
+    paddingVertical: 4,
+    borderRadius: 99,
+    backgroundColor: COLORS.machined,
+  },
+  nativeDualChipActive: {
+    backgroundColor: COLORS.cyan,
+  },
+  nativeDualChipText: {
+    color: COLORS.textSecondary,
+    fontSize: 9,
+    fontWeight: '700',
+    ...TABULAR_NUMS,
+  },
+  nativeDualChipTextActive: {
     color: COLORS.textInverse,
   },
   shutterFlash: {

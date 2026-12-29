@@ -14,6 +14,7 @@ import java.util.concurrent.Executors
 class ObturaCameraModule : Module() {
   private val controller = ProCameraController()
   private val worker = Executors.newSingleThreadExecutor { Thread(it, "obtura-module-worker") }
+  private val renderWorker = Executors.newSingleThreadExecutor { Thread(it, "obtura-render-worker") }
 
   private var telemetryAnalyzer: FrameTelemetryAnalyzer? = null
   private var engine: ConcurrentCameraEngine? = null
@@ -89,7 +90,8 @@ class ObturaCameraModule : Module() {
     AsyncFunction("capturePhoto") { promise: Promise ->
       worker.execute {
         try {
-          val items = ensureEngine().capturePhoto()
+          val rotation = appContext.currentActivity?.display?.rotation
+          val items = ensureEngine().capturePhoto(displayRotationDegrees(rotation))
           promise.resolve(items.map { it.toMap() })
         } catch (e: Exception) {
           promise.reject(CodedException("ERR_CAPTURE", e.message ?: "Photo capture failed", e))
@@ -150,6 +152,38 @@ class ObturaCameraModule : Module() {
       }
     }
 
+    AsyncFunction("renderEditedPhoto") { sourceUri: String, adjustmentsJson: String, mode: String, saveToGallery: Boolean, promise: Promise ->
+      renderWorker.execute {
+        try {
+          val result = ObturaImageRenderer.renderEditedPhoto(
+            context = context,
+            sourceUri = sourceUri,
+            adjustmentsJson = adjustmentsJson,
+            mode = mode,
+            saveToGallery = saveToGallery,
+          )
+          promise.resolve(result)
+        } catch (e: Exception) {
+          promise.reject(
+            CodedException("ERR_RENDER_PHOTO", e.message ?: "Falha ao processar a foto.", e),
+          )
+        }
+      }
+    }
+
+    AsyncFunction("publishPhotoToGallery") { sourceUri: String, displayName: String?, promise: Promise ->
+      renderWorker.execute {
+        try {
+          val galleryUri = ObturaImageRenderer.publishPhotoToGallery(context, sourceUri, displayName)
+          promise.resolve(galleryUri)
+        } catch (e: Exception) {
+          promise.reject(
+            CodedException("ERR_PUBLISH_GALLERY", e.message ?: "Falha ao salvar na galeria.", e),
+          )
+        }
+      }
+    }
+
     View(ObturaCameraView::class) {
       Events("onTapFocus", "onPreviewReady")
 
@@ -164,6 +198,10 @@ class ObturaCameraModule : Module() {
       Prop("aspectRatio") { view: ObturaCameraView, ratio: String ->
         view.aspectRatio = ratio
       }
+
+      Prop("lookJson") { view: ObturaCameraView, json: String ->
+        view.applyLookJson(json)
+      }
     }
 
     OnDestroy {
@@ -175,6 +213,7 @@ class ObturaCameraModule : Module() {
       telemetryAnalyzer = null
       engine = null
       worker.shutdownNow()
+      renderWorker.shutdownNow()
     }
   }
 

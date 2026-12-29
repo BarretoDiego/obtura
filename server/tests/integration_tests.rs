@@ -296,8 +296,10 @@ async fn test_health_and_discovery_manifest_and_web_pwa() {
     let caps = manifest["capabilities"].as_array().unwrap();
     assert!(caps.iter().any(|c| c == "raw-rust-engine"));
     assert!(caps.iter().any(|c| c == "film-recipes"));
+    assert!(caps.iter().any(|c| c == "photo-analysis"));
 
     let resp = app
+        .clone()
         .oneshot(Request::builder().uri("/").body(Body::empty()).unwrap())
         .await
         .unwrap();
@@ -306,6 +308,18 @@ async fn test_health_and_discovery_manifest_and_web_pwa() {
     let html = String::from_utf8_lossy(&bytes);
     assert!(html.contains("OBTURA"));
     assert!(html.contains("MOTOR RAW RUST"));
+    assert!(html.contains("Analisar foto"));
+    assert!(html.contains("analysisStatus"));
+
+    let resp = app
+        .oneshot(Request::builder().uri("/app.js").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let js = resp.into_body().collect().await.unwrap().to_bytes();
+    let js = String::from_utf8_lossy(&js);
+    assert!(js.contains("/analyze"));
+    assert!(js.contains("runCaptureAnalysis"));
 }
 
 #[tokio::test]
@@ -637,7 +651,7 @@ async fn test_custom_recipes_crud_and_bridge_dry_run_and_revela_confinement_no_o
     let (app, _tmp, store, pairing) = build_test_app_with_inbox(true, Some(revela_inbox.path()));
     let owner = issue_device_token(&pairing, "Desktop Darkroom", DeviceRole::Owner);
 
-    // 1. List built-in recipes (11 classics)
+    // 1. List built-ins and verify conversion of app slider values
     let resp = app
         .clone()
         .oneshot(with_peer(
@@ -650,7 +664,15 @@ async fn test_custom_recipes_crud_and_bridge_dry_run_and_revela_confinement_no_o
         .await
         .unwrap();
     assert_eq!(resp.status(), StatusCode::OK);
-    assert_eq!(read_json(resp).await["total"], 11);
+    let library = read_json(resp).await;
+    assert_eq!(library["total"], 35);
+    let recipes = library["recipes"].as_array().unwrap();
+    let tungsten = recipes.iter().find(|recipe| recipe["id"] == "kodak-vision3-500t").unwrap();
+    let adjustments = &tungsten["adjustments"];
+    assert!((adjustments["tempShift"].as_f64().unwrap() + 0.16).abs() < 1e-6);
+    assert!((adjustments["exposureEv"].as_f64().unwrap() - 0.1).abs() < 1e-6);
+    assert_eq!(adjustments["splitShadowHue"], 209.0);
+    assert!((adjustments["grainSize"].as_f64().unwrap() - 1.1).abs() < 1e-6);
 
     // 2. Create custom recipe via loopback
     let create_req = json!({
@@ -841,6 +863,7 @@ async fn test_auth_401_role_403_and_restricted_cors() {
         ("GET", "/v1/integrations/status"),
         ("POST", "/v1/sync/check"),
         ("POST", "/v1/raw/develop"),
+        ("POST", "/v1/captures/demo_paulista_neon/analyze"),
         ("POST", "/v1/integrations/google-photos/run"),
         ("DELETE", "/v1/recipes/custom_1"),
     ];
@@ -1347,4 +1370,208 @@ async fn bundled_depth_example_applies_to_the_matching_demo_photo() {
         .await
         .unwrap();
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
+}
+
+fn snapshot_tree(root: &Path) -> Vec<(String, Vec<u8>)> {
+    fn walk(base: &Path, dir: &Path, out: &mut Vec<(String, Vec<u8>)>) {
+        let mut entries: Vec<_> = std::fs::read_dir(dir)
+            .expect("read_dir")
+            .map(|entry| entry.expect("entry"))
+            .collect();
+        entries.sort_by_key(|entry| entry.path());
+        for entry in entries {
+            let path = entry.path();
+            if path.is_dir() {
+                walk(base, &path, out);
+            } else {
+                let rel = path
+                    .strip_prefix(base)
+                    .expect("strip prefix")
+                    .to_string_lossy()
+                    .to_string();
+                out.push((rel, std::fs::read(&path).expect("read file")));
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(root, root, &mut out);
+    out
+}
+
+#[tokio::test]
+async fn analyze_demo_capture_returns_real_stats_and_preserves_store() {
+    let (app, tmp, store, _pairing) = build_test_app(true);
+    let before_json = serde_json::to_value(store.get("demo_paulista_neon").expect("demo capture"))
+        .expect("serialize capture");
+    let before_snapshot = snapshot_tree(tmp.path());
+
+    let resp = app
+        .clone()
+        .oneshot(with_peer(
+            Request::builder()
+                .method("POST")
+                .uri("/v1/captures/demo_paulista_neon/analyze")
+                .header("content-type", "application/json")
+                .body(Body::from("{}"))
+                .unwrap(),
+            loopback_info(),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert_eq!(resp.headers()["cache-control"], "no-store");
+    let report = read_json(resp).await;
+
+    assert_eq!(report["captureId"], "demo_paulista_neon");
+    let score = report["score"].as_u64().expect("score");
+    assert!(score <= 100);
+    assert!(!report["verdict"].as_str().expect("verdict").is_empty());
+    for key in ["strengths", "improvements", "quickTips"] {
+        let items = report[key]
+            .as_array()
+            .unwrap_or_else(|| panic!("{key} must be an array"));
+        assert!(!items.is_empty(), "{key} must not be empty");
+        assert!(
+            items.iter().all(|item| item
+                .as_str()
+                .map(|text| !text.trim().is_empty())
+                .unwrap_or(false)),
+            "{key} must contain non-empty strings"
+        );
+    }
+
+    let stats = &report["imageStats"];
+    let mean_luma = stats["meanLuma"].as_f64().expect("meanLuma");
+    assert!((0.0..=255.0).contains(&mean_luma), "meanLuma {mean_luma}");
+    for key in [
+        "highlightClippingPct",
+        "shadowCrushingPct",
+        "contrast",
+        "saturation",
+        "sharpnessScore",
+    ] {
+        let value = stats[key].as_f64().unwrap_or_else(|| panic!("{key}"));
+        assert!((0.0..=100.0).contains(&value), "{key} out of range: {value}");
+    }
+    assert!(stats["sharpness"].as_f64().expect("sharpness") > 0.0);
+    assert!(stats["noise"].as_f64().expect("noise") >= 0.0);
+    assert!(matches!(
+        stats["colorCast"].as_str().expect("colorCast"),
+        "neutral" | "warm" | "cool" | "green" | "magenta"
+    ));
+    assert_eq!(stats["lumaHistogram"].as_array().unwrap().len(), 32);
+    assert!(report["elapsedMs"].as_f64().expect("elapsedMs") >= 0.0);
+
+    let adj = &report["suggestedAdjustments"];
+    let ev = adj["exposureEv"].as_f64().expect("exposureEv");
+    assert!((-3.0..=3.0).contains(&ev));
+    for key in [
+        "highlights",
+        "shadows",
+        "contrast",
+        "tempShift",
+        "tintShift",
+        "saturation",
+        "clarity",
+        "vignette",
+    ] {
+        let value = adj[key].as_f64().unwrap_or_else(|| panic!("missing {key}"));
+        assert!((-100.0..=100.0).contains(&value), "{key} out of range: {value}");
+    }
+    for key in ["grainAmount", "halation"] {
+        let value = adj[key].as_f64().unwrap_or_else(|| panic!("missing {key}"));
+        assert!((0.0..=100.0).contains(&value), "{key} out of range: {value}");
+    }
+
+    let after_json = serde_json::to_value(store.get("demo_paulista_neon").expect("capture"))
+        .expect("serialize capture");
+    assert_eq!(before_json, after_json);
+    assert_eq!(
+        before_snapshot,
+        snapshot_tree(tmp.path()),
+        "analysis must not modify or persist any capture data"
+    );
+}
+
+#[tokio::test]
+async fn analyze_unknown_capture_returns_404() {
+    let (app, _tmp, _store, _pairing) = build_test_app(false);
+    let resp = app
+        .oneshot(with_peer(
+            Request::builder()
+                .method("POST")
+                .uri("/v1/captures/missing_capture/analyze")
+                .body(Body::empty())
+                .unwrap(),
+            loopback_info(),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+    let body = read_json(resp).await;
+    assert_eq!(body["error"], "not_found");
+}
+
+#[tokio::test]
+async fn analyze_synced_photo_with_bearer_token_and_rejects_unauthenticated_remote() {
+    let (app, _tmp, _store, pairing) = build_test_app(false);
+    let token = issue_device_token(&pairing, "Galaxy S24", DeviceRole::Owner);
+    let img_bytes = include_bytes!("../../web/assets/scenes/liberdade-blue.jpg");
+    let upload = json!({
+        "deviceName": "Galaxy S24",
+        "lensId": "wide_24mm",
+        "equiv35mm": 24,
+        "aperture": 1.8,
+        "iso": 800,
+        "shutterSpeedSec": 1.0 / 30.0,
+        "whiteBalanceKelvin": 4100,
+        "styleCategory": "night",
+        "imageContentType": "image/jpeg",
+        "imageBase64": BASE64.encode(img_bytes),
+    });
+    let resp = device_request(&app, &token, "POST", "/v1/sync/upload", Some(&upload)).await;
+    assert_eq!(resp.status(), StatusCode::CREATED);
+    let up = read_json(resp).await;
+    let id = up["capture"]["id"].as_str().expect("capture id").to_string();
+    let path = format!("/v1/captures/{id}/analyze");
+
+    // DEMO_MODE=0 and non-loopback without Bearer must be rejected.
+    let resp = app
+        .clone()
+        .oneshot(with_peer(
+            Request::builder()
+                .method("POST")
+                .uri(&path)
+                .body(Body::empty())
+                .unwrap(),
+            remote_info(),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+
+    // Analysis is read-only: a paired Friend token is allowed.
+    let friend = issue_device_token(&pairing, "Friend Phone", DeviceRole::Friend);
+    let resp = device_request(&app, &friend, "POST", &path, Some(&json!({}))).await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let report = read_json(resp).await;
+    assert_eq!(report["captureId"], id);
+    assert!(report["imageStats"]["sharpness"].as_f64().unwrap() > 0.0);
+    assert!(report["imageStats"]["meanLuma"].as_f64().unwrap() > 0.0);
+    assert!(report["score"].as_u64().unwrap() <= 100);
+    assert!(!report["improvements"].as_array().unwrap().is_empty());
+
+    // Loopback also works without a token even outside DEMO_MODE.
+    let resp = app
+        .oneshot(with_peer(
+            Request::builder()
+                .method("POST")
+                .uri(&path)
+                .body(Body::empty())
+                .unwrap(),
+            loopback_info(),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
 }

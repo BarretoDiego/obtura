@@ -41,6 +41,7 @@ use selfstream_kit::server::{
     SuiteServerOptions,
 };
 
+use crate::analysis::{self, AnalysisContext};
 use crate::bridge::{Bridge, BridgeConfigUpdate, BridgeError};
 use crate::config::Config;
 use crate::depth;
@@ -68,6 +69,7 @@ pub fn obtura_capabilities() -> Vec<String> {
         "camera-sync".into(),
         "raw-dng".into(),
         "raw-rust-engine".into(),
+        "photo-analysis".into(),
         "depth-map-bokeh".into(),
         "film-recipes".into(),
         "dual-camera".into(),
@@ -195,6 +197,7 @@ pub fn build_router(state: Arc<ObturaState>) -> Router {
         .route("/v1/sync/events", get(handle_sync_events))
         .route("/v1/recipes", get(handle_list_recipes))
         .route("/v1/raw/develop", post(handle_raw_develop))
+        .route("/v1/captures/{id}/analyze", post(handle_capture_analyze))
         .route("/v1/captures/{id}/bokeh", post(handle_depth_bokeh))
         .route("/v1/captures/{id}/depth-example", get(handle_depth_example))
         .route("/v1/integrations/status", get(handle_bridge_status))
@@ -661,6 +664,113 @@ async fn handle_get_capture_secondary(
         })
         .unwrap_or("image/jpeg");
     serve_media_file(&state, rec.secondary_path.as_deref(), ct).await
+}
+
+async fn handle_capture_analyze(
+    State(state): State<Arc<ObturaState>>,
+    Path(id): Path<String>,
+) -> Response {
+    let Some(capture) = state.store.get(&id) else {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "error": "not_found", "message": "Capture not found" })),
+        )
+            .into_response();
+    };
+    let recipe_name = capture
+        .recipe_id
+        .as_deref()
+        .or(capture.lut_id.as_deref())
+        .and_then(|rid| state.store.get_recipe(rid))
+        .map(|recipe| recipe.name);
+    let context = AnalysisContext::from_capture(&capture, recipe_name.as_deref());
+
+    let is_svg = capture.image_content_type.eq_ignore_ascii_case("image/svg+xml")
+        || capture.image_path.to_ascii_lowercase().ends_with(".svg");
+    let scene_id = capture.id.clone();
+    let dominant_colors = capture.dominant_colors.clone();
+    let demo_mode = state.config.demo_mode;
+    let image_path = match state.store.resolve_media_path(&capture.image_path) {
+        Ok(path) => path,
+        Err(message) => {
+            return (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                Json(json!({ "error": "invalid_media_path", "message": message })),
+            )
+                .into_response();
+        }
+    };
+
+    // CPU-bound decode + stats run outside the async runtime and never touch the store.
+    let job = tokio::task::spawn_blocking(
+        move || -> Result<analysis::AnalysisReport, (StatusCode, &'static str, String)> {
+            if is_svg {
+                if !demo_mode {
+                    return Err((
+                        StatusCode::UNPROCESSABLE_ENTITY,
+                        "unsupported_image_format",
+                        "SVG capture cannot be analyzed outside DEMO_MODE".to_string(),
+                    ));
+                }
+                return Ok(analysis::analyze_synthetic_scene(
+                    &scene_id,
+                    &dominant_colors,
+                    &context,
+                ));
+            }
+            let mut bytes = Vec::new();
+            fs::File::open(&image_path)
+                .and_then(|file| file.take(analysis::MAX_SOURCE_BYTES + 1).read_to_end(&mut bytes))
+                .map_err(|_| {
+                    (
+                        StatusCode::UNPROCESSABLE_ENTITY,
+                        "media_unreadable",
+                        "Não foi possível ler a imagem da captura.".to_string(),
+                    )
+                })?;
+            if bytes.is_empty() {
+                return Err((
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "invalid_image",
+                    "Stored image file is empty".to_string(),
+                ));
+            }
+            if bytes.len() as u64 > analysis::MAX_SOURCE_BYTES {
+                return Err((
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "image_too_large",
+                    "A imagem excede 48 MiB.".to_string(),
+                ));
+            }
+            analysis::analyze_image_bytes(&bytes, &context).map_err(|message| {
+                (
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "invalid_image",
+                    message,
+                )
+            })
+        },
+    );
+
+    match job.await {
+        Ok(Ok(report)) => (
+            StatusCode::OK,
+            [(header::CACHE_CONTROL, "no-store")],
+            Json(report),
+        )
+            .into_response(),
+        Ok(Err((status, error, message))) => {
+            (status, Json(json!({ "error": error, "message": message }))).into_response()
+        }
+        Err(_) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({
+                "error": "worker_failed",
+                "message": "Analysis worker unavailable"
+            })),
+        )
+            .into_response(),
+    }
 }
 
 async fn handle_depth_bokeh(

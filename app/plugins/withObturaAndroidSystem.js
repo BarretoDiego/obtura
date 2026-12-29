@@ -73,8 +73,8 @@ function applyObturaManifestModifications(androidManifest) {
   }
 
   mainActivity.$ = mainActivity.$ || {};
-  mainActivity.$['android:showWhenLocked'] = 'true';
-  mainActivity.$['android:turnScreenOn'] = 'true';
+  delete mainActivity.$['android:showWhenLocked'];
+  delete mainActivity.$['android:turnScreenOn'];
   if (!mainActivity.$['android:launchMode']) {
     mainActivity.$['android:launchMode'] = 'singleTask';
   }
@@ -147,6 +147,10 @@ function applyObturaMainActivityModifications(contents, language = 'kt') {
     next = addImportIfMissing(next, 'import android.content.Intent', true);
     next = addImportIfMissing(next, 'import android.view.KeyEvent', true);
     next = addImportIfMissing(next, 'import expo.modules.obturasystem.ObturaSystemModule', true);
+    next = addImportIfMissing(next, 'import expo.modules.obturasystem.ObturaScreenOrientation', true);
+    if (!next.includes('ObturaScreenOrientation.restore(this)')) {
+      next = next.replace(/super\.onCreate\([^\n]*\)/, '$&\n    ObturaScreenOrientation.restore(this)');
+    }
 
     if (!next.includes(HARDWARE_KEY_MARKER)) {
       const existingOnKeyDown = /override\s+fun\s+onKeyDown\s*\([^)]*\)\s*:\s*Boolean\s*\{/;
@@ -186,6 +190,19 @@ function applyObturaMainActivityModifications(contents, language = 'kt') {
         ].join('\n');
         next = insertBeforeLastClassBrace(next, newIntentMethod);
       }
+    }
+    if (!next.includes('private fun applyObturaLockScreen')) {
+      next = next.replace(/super\.onCreate\([^\n]*\)/, '$&\n    applyObturaLockScreen(intent)');
+      next = next.replace(NEW_INTENT_MARKER + '(intent)', 'applyObturaLockScreen(intent)\n    ' + NEW_INTENT_MARKER + '(intent)');
+      next = insertBeforeLastClassBrace(next, [
+        '  private fun applyObturaLockScreen(intent: Intent?) {',
+        '    val action = intent?.action',
+        '    val secureCamera = action == "android.media.action.STILL_IMAGE_CAMERA_SECURE" ||',
+        '      action == "android.media.action.IMAGE_CAPTURE_SECURE"',
+        '    setShowWhenLocked(secureCamera)',
+        '    setTurnScreenOn(secureCamera)',
+        '  }',
+      ].join('\n'));
     }
   } else {
     next = addImportIfMissing(next, 'import android.content.Intent;', false);

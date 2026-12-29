@@ -1,0 +1,22 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'org.selfstream.obtura'
+version = '0.1.0'
+
+android {
+  namespace 'expo.modules.obturavision'
+
+  defaultConfig {
+    minSdk 30
+    versionCode 1
+    versionName '0.1.0'
+  }
+}
+
+dependencies {
+  implementation 'com.google.mediapipe:tasks-vision:0.10.35'
+  testImplementation 'junit:junit:4.13.2'
+}

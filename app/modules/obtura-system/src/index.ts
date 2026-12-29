@@ -10,6 +10,7 @@ import type {
   DefaultCameraStatus,
   EcosystemAppLink,
   HapticStyle,
+  HardwareFeedbackProfile,
   HardwareShutterAction,
   HardwareShutterEvent,
   HardwareShutterMode,
@@ -68,7 +69,11 @@ export const ECOSYSTEM_APPS: readonly EcosystemAppLink[] = [
   },
 ];
 
+export type ScreenOrientationMode = 'auto' | 'portrait' | 'landscape';
+
 interface NativeObturaSystemModule {
+  getScreenOrientationMode(): ScreenOrientationMode;
+  setScreenOrientationMode(mode: ScreenOrientationMode): Promise<boolean>;
   getLaunchCameraIntent(): AndroidLaunchIntent;
   completeExternalImageCapture(fileUri: string): Promise<boolean>;
   cancelExternalImageCapture(): boolean;
@@ -76,6 +81,7 @@ interface NativeObturaSystemModule {
   openDefaultCameraSettings(): boolean;
   setHardwareShutterMode(mode: HardwareShutterMode): HardwareShutterMode;
   getHardwareShutterMode(): HardwareShutterMode;
+  getHardwareFeedbackProfile?: () => HardwareFeedbackProfile;
   triggerMechanicalHaptic(style: HapticStyle): boolean;
   saveToMediaStoreWithExif(options: MediaStoreExifOptions): Promise<MediaStoreSaveResult>;
   updateWidgetsState(state: Record<string, unknown>): boolean;
@@ -103,6 +109,15 @@ function loadNativeModule(): NativeObturaSystemModule | null {
 }
 
 const nativeModule: NativeObturaSystemModule | null = loadNativeModule();
+
+export function getScreenOrientationMode(): ScreenOrientationMode {
+  return nativeModule?.getScreenOrientationMode?.() ?? 'auto';
+}
+
+export async function setScreenOrientationMode(mode: ScreenOrientationMode): Promise<boolean> {
+  return nativeModule?.setScreenOrientationMode?.(mode) ?? false;
+}
+
 
 // ---------------------------------------------------------------------------
 // Pure Helpers (exported for unit tests and shared between native/web layers)
@@ -539,6 +554,26 @@ export function addLaunchIntentListener(
   };
 }
 
+export function getHardwareFeedbackProfile(): HardwareFeedbackProfile {
+  if (nativeModule && typeof nativeModule.getHardwareFeedbackProfile === 'function') {
+    return nativeModule.getHardwareFeedbackProfile();
+  }
+  return {
+    hasVibrator: true,
+    hasAmplitudeControl: true,
+    supportsPrimitives: true,
+    supportedPrimitives: ['low_tick', 'tick', 'click', 'thud', 'quick_rise'],
+    hapticTier: 'lra_primitives',
+    hapticChannel: 'USAGE_HARDWARE_FEEDBACK',
+    systemTouchEnabled: true,
+    hasRotationSensor: true,
+    hasAmbientLightSensor: true,
+    manufacturer: 'Samsung',
+    deviceModel: 'Galaxy S24 (Simulator)',
+    sdkInt: 35,
+  };
+}
+
 export function triggerMechanicalHaptic(style: HapticStyle): boolean {
   if (nativeModule) {
     return nativeModule.triggerMechanicalHaptic(style);
@@ -546,13 +581,21 @@ export function triggerMechanicalHaptic(style: HapticStyle): boolean {
   const nav = typeof globalThis !== 'undefined' ? (globalThis as any).navigator : undefined;
   if (nav && typeof nav.vibrate === 'function') {
     const pattern =
-      style === 'tick'
-        ? 8
-        : style === 'detent'
-          ? 14
-          : style === 'shutter'
-            ? 28
-            : [12, 30, 12];
+      style === 'tick' || style === 'dial_tick' || style === 'level_lock'
+        ? 7
+        : style === 'detent' || style === 'dial_major' || style === 'recipe_detent'
+          ? 13
+          : style === 'shutter_half'
+            ? [6, 16, 9]
+            : style === 'shutter' || style === 'shutter_release'
+              ? [14, 22, 18]
+              : style === 'lens_bayonet'
+                ? [9, 26, 15]
+                : style === 'save_confirm'
+                  ? [10, 40, 16]
+                  : style === 'error_bump'
+                    ? [18, 52, 18]
+                    : [10, 28, 10];
     nav.vibrate(pattern);
     return true;
   }
@@ -689,6 +732,7 @@ export function startOrientationTelemetry(
         horizonDeg: rollDeg,
         isLevel: Math.abs(rollDeg) <= 1.5,
         exifOrientationDegrees: 0,
+        ambientLux: 340,
         timestamp: Date.now(),
       };
       for (const cb of simState.orientationListeners) {

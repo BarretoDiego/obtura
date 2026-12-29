@@ -1,5 +1,6 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ActivityIndicator,
   Image,
   Platform,
   Pressable,
@@ -10,13 +11,25 @@ import {
   View,
 } from 'react-native';
 
+import {
+  renderEditedPhoto,
+  type RenderedPhotoResult,
+} from '../../modules/obtura-camera/src/index';
+import { triggerMechanicalHaptic } from '../../modules/obtura-system/src/index';
 import { VIEWFINDER_SCENES } from '../camera/presets';
+import { CollapsibleCard } from '../components/CollapsibleCard';
 import { HistogramSvg } from '../components/HistogramSvg';
+import { LocalPortraitCard } from '../components/LocalPortraitCard';
+import {
+  MachinedChassisBackdrop,
+} from '../components/TactileMaterials';
+import { RecipeFilters } from '../components/RecipeFilters';
+import { TouchSlider } from '../components/TouchSlider';
+import { recipesForFilter, type RecipeFilter } from '../raw/recipeLibrary';
 import {
   ADJUSTMENT_GROUPS,
   BW_FILTER_OPTIONS,
   DEFAULT_RAW_ADJUSTMENTS,
-  FAMOUS_FILM_RECIPES,
   GRAIN_SIZE_OPTIONS,
   buildCssFilterPreview,
   diffAdjustments,
@@ -30,6 +43,13 @@ import { getSceneImage } from '../theme/assets';
 import { COLORS, RADIUS, TABULAR_NUMS } from '../theme/tokens';
 
 const CUSTOM_SLOTS: RecipeSlot[] = ['C1', 'C2', 'C3', 'U1', 'U2', 'U3'];
+
+const GROUP_LABELS: Record<AdjustmentGroupId, string> = {
+  tone: 'Tom',
+  color: 'Cor',
+  split: 'Split',
+  texture: 'Ótica',
+};
 
 export const RawStudioScreen: React.FC = () => {
   const {
@@ -46,10 +66,16 @@ export const RawStudioScreen: React.FC = () => {
     deleteCustomRecipe,
     captures,
     rawStudioPhotoId,
+    selectRawStudioPhoto,
+    savePhotoEdits,
+    savePhotoEditsAsCopy,
+    revertPhotoToOriginal,
     setActiveTab,
     showToast,
   } = useObtura();
 
+  const [recipeFilter, setRecipeFilter] = useState<RecipeFilter>('featured');
+  const visibleRecipes = recipesForFilter(allRecipes, recipeFilter, activeRecipe.id);
   const [activeGroup, setActiveGroup] = useState<AdjustmentGroupId>('tone');
   const [selectedSliderKey, setSelectedSliderKey] = useState<NumericAdjustmentKey>('exposureEv');
   const [compareBefore, setCompareBefore] = useState(false);
@@ -57,12 +83,19 @@ export const RawStudioScreen: React.FC = () => {
   const [recipeName, setRecipeName] = useState('');
   const [selectedSlot, setSelectedSlot] = useState<RecipeSlot>('C1');
   const [exportedJson, setExportedJson] = useState<string | null>(null);
+  const [showLocalTools, setShowLocalTools] = useState(false);
+  const [nativePreview, setNativePreview] = useState<RenderedPhotoResult | null>(null);
+  const [renderingPreview, setRenderingPreview] = useState(false);
+  const [savingEdits, setSavingEdits] = useState(false);
+  const [viewportWidth, setViewportWidth] = useState(0);
+  const renderSeqRef = useRef(0);
 
   const selectedPhoto = useMemo(
     () => captures.find((c) => c.id === rawStudioPhotoId) ?? captures[0],
     [captures, rawStudioPhotoId],
   );
   const displaySceneId = selectedPhoto?.sceneId ?? activeSceneId;
+  const originalSourceUri = selectedPhoto?.originalFileUri ?? selectedPhoto?.localFileUri;
 
   const preview = useMemo(
     () => buildCssFilterPreview(rawStudioAdjustments),
@@ -74,7 +107,59 @@ export const RawStudioScreen: React.FC = () => {
     [rawStudioAdjustments],
   );
 
+  const diffFromSavedPhoto = useMemo(
+    () =>
+      selectedPhoto
+        ? diffAdjustments(selectedPhoto.adjustmentsSnapshot, rawStudioAdjustments)
+        : diffFromNeutral,
+    [selectedPhoto, rawStudioAdjustments, diffFromNeutral],
+  );
+
+  // Real native C++20 live preview rendering on Android whenever photo or adjustments change!
+  useEffect(() => {
+    if (Platform.OS !== 'android' || !originalSourceUri) {
+      setNativePreview(null);
+      setRenderingPreview(false);
+      return;
+    }
+
+    const seq = ++renderSeqRef.current;
+    setRenderingPreview(true);
+    const timer = setTimeout(() => {
+      void renderEditedPhoto(
+        originalSourceUri,
+        JSON.stringify({ adjustments: rawStudioAdjustments }),
+        'preview',
+        false,
+      )
+        .then((res) => {
+          if (renderSeqRef.current !== seq) return;
+          setNativePreview(res);
+        })
+        .catch(() => {
+          // Keep last valid preview if a transient decode error happens
+        })
+        .finally(() => {
+          if (renderSeqRef.current === seq) {
+            setRenderingPreview(false);
+          }
+        });
+    }, 65);
+
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [originalSourceUri, rawStudioAdjustments]);
+
   const liveHistogram = useMemo(() => {
+    if (nativePreview && nativePreview.lumaHistogram.length === 64) {
+      return {
+        luma: nativePreview.lumaHistogram,
+        red: nativePreview.redHistogram,
+        green: nativePreview.greenHistogram,
+        blue: nativePreview.blueHistogram,
+      };
+    }
     const base = selectedPhoto?.lumaHistogram ?? Array.from({ length: 64 }, () => 0.4);
     const shift = Math.round(rawStudioAdjustments.exposureEv * 6 + rawStudioAdjustments.whites * 0.04);
     const shiftArr = (arr: number[], d: number) =>
@@ -82,11 +167,45 @@ export const RawStudioScreen: React.FC = () => {
     const luma = shiftArr(base, shift);
     return {
       luma,
-      red: rawStudioAdjustments.monochrome ? luma : shiftArr(base, shift + Math.round(rawStudioAdjustments.tempShift * 0.05)),
+      red: rawStudioAdjustments.monochrome
+        ? luma
+        : shiftArr(base, shift + Math.round(rawStudioAdjustments.tempShift * 0.05)),
       green: luma,
-      blue: rawStudioAdjustments.monochrome ? luma : shiftArr(base, shift - Math.round(rawStudioAdjustments.tempShift * 0.05)),
+      blue: rawStudioAdjustments.monochrome
+        ? luma
+        : shiftArr(base, shift - Math.round(rawStudioAdjustments.tempShift * 0.05)),
     };
-  }, [selectedPhoto, rawStudioAdjustments]);
+  }, [nativePreview, selectedPhoto, rawStudioAdjustments]);
+
+  const handleSaveEdits = async () => {
+    if (!selectedPhoto || savingEdits) return;
+    setSavingEdits(true);
+    try {
+      await savePhotoEdits(selectedPhoto.id, rawStudioAdjustments, activeRecipe);
+    } finally {
+      setSavingEdits(false);
+    }
+  };
+
+  const handleSaveCopy = async () => {
+    if (!selectedPhoto || savingEdits) return;
+    setSavingEdits(true);
+    try {
+      await savePhotoEditsAsCopy(selectedPhoto.id, rawStudioAdjustments, activeRecipe);
+    } finally {
+      setSavingEdits(false);
+    }
+  };
+
+  const handleRevertPhoto = async () => {
+    if (!selectedPhoto || savingEdits) return;
+    setSavingEdits(true);
+    try {
+      await revertPhotoToOriginal(selectedPhoto.id);
+    } finally {
+      setSavingEdits(false);
+    }
+  };
 
   const currentGroup =
     ADJUSTMENT_GROUPS.find((g) => g.id === activeGroup) ?? ADJUSTMENT_GROUPS[0];
@@ -114,7 +233,10 @@ export const RawStudioScreen: React.FC = () => {
       adjustments: rawStudioAdjustments,
     });
     setExportedJson(json);
-    const nav = typeof globalThis !== 'undefined' ? (globalThis as { navigator?: Navigator }).navigator : undefined;
+    const nav =
+      typeof globalThis !== 'undefined'
+        ? (globalThis as { navigator?: Navigator }).navigator
+        : undefined;
     if (nav?.clipboard?.writeText) {
       void nav.clipboard.writeText(json).catch(() => {});
     }
@@ -123,11 +245,13 @@ export const RawStudioScreen: React.FC = () => {
 
   return (
     <ScrollView style={styles.root} contentContainerStyle={styles.content}>
-      {/* Studio Header */}
       <View style={styles.header}>
-        <View>
-          <Text style={styles.eyebrow}>DARKROOM NÃO-DESTRUTIVO · 12/16-BIT DNG</Text>
-          <Text style={styles.title}>Lab RAW & Receitas de Filme</Text>
+        <View style={styles.headerText}>
+          <Text style={styles.title}>Lab RAW</Text>
+          <Text style={styles.subtitle} numberOfLines={1}>
+            {activeRecipe.name}
+            {diffFromNeutral.changedCount > 0 ? ` · ${diffFromNeutral.changedCount} ajustes` : ''}
+          </Text>
         </View>
         <View style={styles.headerBtns}>
           <Pressable onPress={() => resetRawStudioToRecipe('raw-neutral')} style={styles.ghostBtn}>
@@ -135,7 +259,6 @@ export const RawStudioScreen: React.FC = () => {
           </Pressable>
           <Pressable
             onPress={() => {
-              selectRecipe(activeRecipe.id);
               setActiveTab('camera');
             }}
             style={styles.amberBtn}
@@ -145,40 +268,73 @@ export const RawStudioScreen: React.FC = () => {
         </View>
       </View>
 
-      {/* Interactive Before/After Darkroom Stage */}
-      <View style={styles.stageCard}>
+      {/* Darkroom stage */}
+      <View style={[styles.stageCard, styles.stageCardMachined]}>
+        <MachinedChassisBackdrop variant="anodized" topHighlight />
         <View style={styles.stageTopBar}>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.sceneChips}>
-            {VIEWFINDER_SCENES.map((sc) => {
-              const active = sc.id === displaySceneId;
-              return (
-                <Pressable
-                  key={sc.id}
-                  onPress={() => setActiveSceneId(sc.id)}
-                  style={[styles.miniChip, active && styles.miniChipActive]}
-                >
-                  <Text style={[styles.miniChipText, active && styles.miniChipTextActive]}>
-                    {sc.title.split('·')[0].trim()}
-                  </Text>
-                </Pressable>
-              );
-            })}
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.sceneChips}
+          >
+            {captures.length > 0
+              ? captures.slice(0, 12).map((cap) => {
+                  const active = cap.id === selectedPhoto?.id;
+                  return (
+                    <Pressable
+                      key={cap.id}
+                      onPress={() => selectRawStudioPhoto(cap.id)}
+                      style={[styles.miniChip, active && styles.miniChipActive]}
+                    >
+                      <Text
+                        style={[styles.miniChipText, active && styles.miniChipTextActive]}
+                        numberOfLines={1}
+                      >
+                        {cap.title.split('·')[0].trim().slice(0, 16)}
+                      </Text>
+                    </Pressable>
+                  );
+                })
+              : VIEWFINDER_SCENES.map((sc) => {
+                  const active = sc.id === displaySceneId;
+                  return (
+                    <Pressable
+                      key={sc.id}
+                      onPress={() => setActiveSceneId(sc.id)}
+                      style={[styles.miniChip, active && styles.miniChipActive]}
+                    >
+                      <Text style={[styles.miniChipText, active && styles.miniChipTextActive]}>
+                        {sc.title.split('·')[0].trim()}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
           </ScrollView>
-
           <Pressable
-            onPress={() => setCompareBefore((v) => !v)}
+            onPress={() => {
+              triggerMechanicalHaptic('dial_tick');
+              setCompareBefore((v) => !v);
+            }}
             style={[styles.compareBtn, compareBefore && styles.compareBtnActive]}
           >
             <Text style={[styles.compareBtnText, compareBefore && styles.compareBtnTextActive]}>
-              {compareBefore ? 'CORTINA ATIVA' : 'ANTES / DEPOIS'}
+              Antes/Depois
             </Text>
           </Pressable>
         </View>
 
-        <View style={styles.previewViewport}>
-          {/* Developed Image (Full) */}
+        <View
+          style={styles.previewViewport}
+          onLayout={(e) => setViewportWidth(e.nativeEvent.layout.width)}
+        >
           <Image
-            source={selectedPhoto?.localFileUri ? { uri: selectedPhoto.localFileUri } : getSceneImage(displaySceneId)}
+            source={
+              nativePreview?.uri
+                ? { uri: nativePreview.uri }
+                : selectedPhoto?.localFileUri
+                  ? { uri: selectedPhoto.localFileUri }
+                  : getSceneImage(displaySceneId)
+            }
             resizeMode="cover"
             style={[
               styles.previewImg,
@@ -188,7 +344,16 @@ export const RawStudioScreen: React.FC = () => {
             ]}
           />
 
-          {/* Halation + Bloom + Vignette */}
+          {nativePreview && (
+            <View style={styles.engineBadge} pointerEvents="none">
+              <Text style={styles.engineBadgeText}>
+                {renderingPreview
+                  ? 'PROCESSANDO…'
+                  : `${nativePreview.engine.toUpperCase()} · ${nativePreview.elapsedMs}ms`}
+              </Text>
+            </View>
+          )}
+
           {preview.halationOpacity > 0.02 && Platform.OS === 'web' && (
             <View
               pointerEvents="none"
@@ -211,7 +376,7 @@ export const RawStudioScreen: React.FC = () => {
                 {
                   opacity: Math.min(0.48, preview.bloomOpacity),
                   backgroundImage:
-                    'radial-gradient(circle at 50% 42%, rgba(255,244,225,0.4) 0%, transparent 65%)',
+                    'linear-gradient(135deg, rgba(255,244,225,0.4) 0%, transparent 65%)',
                   mixBlendMode: 'screen',
                 } as unknown as Record<string, unknown>,
               ]}
@@ -230,28 +395,28 @@ export const RawStudioScreen: React.FC = () => {
             />
           )}
 
-          {/* Before / Original RAW Curtain */}
           {compareBefore && (
             <View
               style={[styles.beforeCurtain, { width: `${splitPct}%` }]}
               pointerEvents="none"
             >
               <Image
-                source={selectedPhoto?.localFileUri ? { uri: selectedPhoto.localFileUri } : getSceneImage(displaySceneId)}
+                source={
+                  originalSourceUri
+                    ? { uri: originalSourceUri }
+                    : getSceneImage(displaySceneId)
+                }
                 resizeMode="cover"
-                style={styles.previewImg}
+                style={[
+                  styles.previewImg,
+                  viewportWidth > 0 ? { width: viewportWidth } : undefined,
+                ]}
               />
               <View style={styles.curtainBadgeLeft}>
-                <Text style={styles.curtainBadgeText}>RAW LINEAR</Text>
+                <Text style={styles.curtainBadgeText}>ORIGINAL</Text>
               </View>
             </View>
           )}
-
-          <View style={styles.curtainBadgeRight}>
-            <Text style={styles.curtainBadgeTextAmber}>
-              {activeRecipe.shortCode} · {diffFromNeutral.changedCount} ajustes
-            </Text>
-          </View>
 
           <View style={styles.histOverlay}>
             <HistogramSvg
@@ -259,8 +424,8 @@ export const RawStudioScreen: React.FC = () => {
               red={liveHistogram.red}
               green={liveHistogram.green}
               blue={liveHistogram.blue}
-              width={116}
-              height={36}
+              width={112}
+              height={34}
               compact
             />
           </View>
@@ -268,7 +433,7 @@ export const RawStudioScreen: React.FC = () => {
 
         {compareBefore && (
           <View style={styles.splitBarRow}>
-            <Text style={styles.splitLabel}>Cortina Antes/Depois: {splitPct}%</Text>
+            <Text style={styles.splitLabel}>Split {splitPct}%</Text>
             <View style={styles.splitPresets}>
               {[25, 50, 75].map((pct) => (
                 <Pressable
@@ -276,7 +441,9 @@ export const RawStudioScreen: React.FC = () => {
                   onPress={() => setSplitPct(pct)}
                   style={[styles.miniChip, splitPct === pct && styles.miniChipActive]}
                 >
-                  <Text style={[styles.miniChipText, splitPct === pct && styles.miniChipTextActive]}>
+                  <Text
+                    style={[styles.miniChipText, splitPct === pct && styles.miniChipTextActive]}
+                  >
                     {pct}%
                   </Text>
                 </Pressable>
@@ -285,67 +452,104 @@ export const RawStudioScreen: React.FC = () => {
           </View>
         )}
 
-        <Text style={styles.diffLine} numberOfLines={2}>
-          Pipeline ativo: {diffFromNeutral.summary}
-        </Text>
+        {/* Primary Photo Save / Copy / Revert Action Bar */}
+        {selectedPhoto && (
+          <View style={styles.photoSaveBar}>
+            <Pressable
+              onPress={handleSaveEdits}
+              disabled={savingEdits}
+              style={[styles.savePrimaryBtn, savingEdits && styles.btnDisabled]}
+            >
+              {savingEdits ? (
+                <ActivityIndicator size="small" color={COLORS.obsidian} />
+              ) : (
+                <Text style={styles.savePrimaryBtnText}>
+                  {diffFromSavedPhoto.changedCount > 0 ? 'Salvar edição' : 'Salvar na Galeria'}
+                </Text>
+              )}
+            </Pressable>
+            <Pressable
+              onPress={handleSaveCopy}
+              disabled={savingEdits}
+              style={[styles.saveSecondaryBtn, savingEdits && styles.btnDisabled]}
+            >
+              <Text style={styles.saveSecondaryBtnText}>Salvar cópia</Text>
+            </Pressable>
+            {(selectedPhoto.editedAtIso || diffFromNeutral.changedCount > 0) && (
+              <Pressable
+                onPress={handleRevertPhoto}
+                disabled={savingEdits}
+                style={[styles.saveGhostBtn, savingEdits && styles.btnDisabled]}
+              >
+                <Text style={styles.saveGhostBtnText}>Original</Text>
+              </Pressable>
+            )}
+          </View>
+        )}
       </View>
 
-      {/* Library of 11 Famous Camera & Film Recipes */}
+      {/* Recipes */}
       <View style={styles.section}>
-        <View style={styles.sectionHead}>
-          <Text style={styles.sectionTitle}>
-            Câmeras & Filmes Clássicos ({FAMOUS_FILM_RECIPES.length})
-          </Text>
-          <Text style={styles.sectionSub}>Toque para carregar no Lab e Visor</Text>
-        </View>
-
+        <Text style={styles.sectionLabel}>Receitas</Text>
+        <RecipeFilters value={recipeFilter} onChange={setRecipeFilter} />
+        {visibleRecipes.length === 0 && (
+          <Text style={styles.recipeInfoLine}>Suas receitas salvas aparecem aqui.</Text>
+        )}
         <ScrollView
           horizontal
           showsHorizontalScrollIndicator={false}
           contentContainerStyle={styles.recipeCardsRow}
         >
-          {allRecipes.map((rec) => {
+          {visibleRecipes.map((rec) => {
             const active = rec.id === activeRecipe.id;
             return (
               <Pressable
                 key={rec.id}
                 onPress={() => selectRecipe(rec.id)}
+                accessibilityRole="button"
+                accessibilityState={{ selected: active }}
                 style={[styles.recipeCard, active && styles.recipeCardActive]}
               >
-                <View style={styles.recipeCardTop}>
-                  <Text style={[styles.recipeBadge, active && styles.recipeBadgeActive]}>
-                    {rec.slot ? `${rec.slot} · ${rec.shortCode}` : rec.shortCode}
-                  </Text>
+                <View style={styles.recipeCardInner}>
                   <View style={styles.swatchBar}>
                     {rec.swatches.map((hex, i) => (
                       <View key={i} style={[styles.swatchBlock, { backgroundColor: hex }]} />
                     ))}
                   </View>
-                </View>
-                <Text style={styles.recipeCardName} numberOfLines={1}>
-                  {rec.name}
-                </Text>
-                <Text style={styles.recipeInspired} numberOfLines={1}>
-                  {rec.inspiredBy}
-                </Text>
-                <Text style={styles.recipeBestFor} numberOfLines={2}>
-                  Ideal para: {rec.bestFor}
-                </Text>
-                {!rec.isBuiltIn && (
-                  <Pressable
-                    onPress={() => deleteCustomRecipe(rec.id)}
-                    style={styles.deleteCustomBtn}
+                  <Text
+                    style={[styles.recipeCardName, active && styles.recipeCardNameActive]}
+                    numberOfLines={2}
                   >
-                    <Text style={styles.deleteCustomText}>Remover</Text>
-                  </Pressable>
-                )}
+                    {rec.name}
+                  </Text>
+                  <View style={styles.recipeFooterRow}>
+                    <Text style={[styles.recipeSlot, active && styles.recipeSlotActive]}>
+                      {rec.slot ?? rec.shortCode}
+                    </Text>
+                  </View>
+                </View>
               </Pressable>
             );
           })}
         </ScrollView>
+
+        <View style={styles.recipeInfo}>
+          <Text style={styles.recipeInfoTitle}>{activeRecipe.name}</Text>
+          <Text style={styles.recipeInfoLine}>Referência: {activeRecipe.inspiredBy}</Text>
+          <Text style={styles.recipeInfoLine}>{activeRecipe.description}</Text>
+          <Text style={styles.recipeInfoLine}>Ideal para: {activeRecipe.bestFor}</Text>
+          {!activeRecipe.isBuiltIn && (
+            <Pressable
+              onPress={() => deleteCustomRecipe(activeRecipe.id)}
+              style={styles.textDangerBtn}
+            >
+              <Text style={styles.textDanger}>Remover receita personalizada</Text>
+            </Pressable>
+          )}
+        </View>
       </View>
 
-      {/* 4 Non-Destructive RAW Slider Groups */}
+      {/* Adjustments */}
       <View style={styles.section}>
         <View style={styles.groupTabs}>
           {ADJUSTMENT_GROUPS.map((g) => {
@@ -354,34 +558,26 @@ export const RawStudioScreen: React.FC = () => {
               <Pressable
                 key={g.id}
                 onPress={() => {
+                  triggerMechanicalHaptic('dial_tick');
                   setActiveGroup(g.id);
                   if (g.sliders[0]) setSelectedSliderKey(g.sliders[0].key);
                 }}
                 style={[styles.groupTab, active && styles.groupTabActive]}
               >
                 <Text style={[styles.groupTabText, active && styles.groupTabTextActive]}>
-                  {g.id === 'tone'
-                    ? 'Tom & RAW'
-                    : g.id === 'color'
-                      ? 'Cor & P&B'
-                      : g.id === 'split'
-                        ? 'Split Toning'
-                        : 'Ótica & Filme'}
+                  {GROUP_LABELS[g.id]}
                 </Text>
               </Pressable>
             );
           })}
         </View>
 
-        {/* Monochrome + B&W Optical Filter when in Color group */}
         {activeGroup === 'color' && (
           <View style={styles.subControlBox}>
             <View style={styles.subRowBetween}>
-              <Text style={styles.subControlLabel}>Modo Monocromático (P&B)</Text>
+              <Text style={styles.subControlLabel}>Monocromático (P&B)</Text>
               <Pressable
-                onPress={() =>
-                  updateRawAdjustment('monochrome', !rawStudioAdjustments.monochrome)
-                }
+                onPress={() => updateRawAdjustment('monochrome', !rawStudioAdjustments.monochrome)}
                 style={[
                   styles.togglePill,
                   rawStudioAdjustments.monochrome && styles.togglePillActive,
@@ -393,12 +589,16 @@ export const RawStudioScreen: React.FC = () => {
                     rawStudioAdjustments.monochrome && styles.togglePillTextActive,
                   ]}
                 >
-                  {rawStudioAdjustments.monochrome ? 'P&B ATIVO' : 'CORES'}
+                  {rawStudioAdjustments.monochrome ? 'P&B' : 'Cor'}
                 </Text>
               </Pressable>
             </View>
             {rawStudioAdjustments.monochrome && (
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.optionRow}>
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.optionRow}
+              >
                 {BW_FILTER_OPTIONS.map((opt) => {
                   const active = rawStudioAdjustments.bwFilter === opt.value;
                   return (
@@ -418,10 +618,9 @@ export const RawStudioScreen: React.FC = () => {
           </View>
         )}
 
-        {/* Grain Size when in Texture group */}
         {activeGroup === 'texture' && (
           <View style={styles.subControlBox}>
-            <Text style={styles.subControlLabel}>Tamanho dos Cristais de Grão</Text>
+            <Text style={styles.subControlLabel}>Tamanho do grão</Text>
             <View style={styles.optionRow}>
               {GRAIN_SIZE_OPTIONS.map((opt) => {
                 const active = rawStudioAdjustments.grainSize === opt.value;
@@ -441,7 +640,6 @@ export const RawStudioScreen: React.FC = () => {
           </View>
         )}
 
-        {/* Sliders List */}
         <View style={styles.slidersCard}>
           {currentGroup.sliders.map((slider) => {
             const val = rawStudioAdjustments[slider.key];
@@ -459,7 +657,13 @@ export const RawStudioScreen: React.FC = () => {
               >
                 <View style={styles.sliderTop}>
                   <Text style={styles.sliderLabel}>{slider.label}</Text>
-                  <Text style={styles.sliderVal}>{formatted}</Text>
+                  <Pressable
+                    onPress={() => updateRawAdjustment(slider.key, 0)}
+                    hitSlop={8}
+                    accessibilityLabel={`Zerar ${slider.label}`}
+                  >
+                    <Text style={styles.sliderVal}>{formatted}</Text>
+                  </Pressable>
                 </View>
 
                 <View style={styles.sliderControls}>
@@ -467,54 +671,47 @@ export const RawStudioScreen: React.FC = () => {
                     onPress={() =>
                       updateRawAdjustment(
                         slider.key,
-                        Number(Math.max(slider.min, val - slider.step * (slider.step < 1 ? 1 : 5)).toFixed(2)),
+                        Number(
+                          Math.max(
+                            slider.min,
+                            val - slider.step * (slider.step < 1 ? 1 : 5),
+                          ).toFixed(2),
+                        ),
                       )
                     }
                     style={styles.stepBtn}
+                    accessibilityLabel={`Diminuir ${slider.label}`}
                   >
                     <Text style={styles.stepBtnText}>−</Text>
                   </Pressable>
 
                   <View style={styles.rangeWrap}>
-                    {Platform.OS === 'web' ? (
-                      React.createElement('input', {
-                        type: 'range',
-                        min: slider.min,
-                        max: slider.max,
-                        step: slider.step,
-                        value: val,
-                        onChange: (e: { target: { value: string } }) => {
-                          setSelectedSliderKey(slider.key);
-                          updateRawAdjustment(slider.key, Number(e.target.value));
-                        },
-                        style: {
-                          width: '100%',
-                          accentColor: COLORS.amber,
-                          cursor: 'pointer',
-                        },
-                      })
-                    ) : (
-                      <View style={styles.nativeTrack}>
-                        <View
-                          style={[
-                            styles.nativeFill,
-                            {
-                              width: `${Math.round(((val - slider.min) / (slider.max - slider.min)) * 100)}%`,
-                            },
-                          ]}
-                        />
-                      </View>
-                    )}
+                    <TouchSlider
+                      value={val}
+                      min={slider.min}
+                      max={slider.max}
+                      step={slider.step}
+                      accessibilityLabel={slider.label}
+                      accessibilityValueText={formatted}
+                      onStart={() => setSelectedSliderKey(slider.key)}
+                      onChange={(nextVal) => updateRawAdjustment(slider.key, nextVal)}
+                    />
                   </View>
 
                   <Pressable
                     onPress={() =>
                       updateRawAdjustment(
                         slider.key,
-                        Number(Math.min(slider.max, val + slider.step * (slider.step < 1 ? 1 : 5)).toFixed(2)),
+                        Number(
+                          Math.min(
+                            slider.max,
+                            val + slider.step * (slider.step < 1 ? 1 : 5),
+                          ).toFixed(2),
+                        ),
                       )
                     }
                     style={styles.stepBtn}
+                    accessibilityLabel={`Aumentar ${slider.label}`}
                   >
                     <Text style={styles.stepBtnText}>+</Text>
                   </Pressable>
@@ -524,21 +721,28 @@ export const RawStudioScreen: React.FC = () => {
           })}
 
           {activeSliderMeta && (
-            <View style={styles.hintBox}>
-              <Text style={styles.hintEyebrow}>DICA RAW · {activeSliderMeta.label.toUpperCase()}</Text>
-              <Text style={styles.hintText}>{activeSliderMeta.hint}</Text>
-            </View>
+            <Text style={styles.hintText}>
+              {activeSliderMeta.label}: {activeSliderMeta.hint}
+            </Text>
           )}
         </View>
       </View>
 
-      {/* Save Custom Recipe to C1–C3 / U1–U3 */}
-      <View style={styles.saveCard}>
-        <Text style={styles.sectionTitle}>Salvar Receita Autoral (Slots C1–C3 / U1–U3)</Text>
-        <Text style={styles.sectionSub}>
-          Persistida no aparelho e sincronizada automaticamente com o Companion (`POST /v1/recipes`).
-        </Text>
+      {selectedPhoto?.localFileUri && (
+        <CollapsibleCard
+          title="Retrato local"
+          summary="Abre sombras da pessoa com IA no aparelho, sem rede"
+          open={showLocalTools}
+          onOpenChange={setShowLocalTools}
+        >
+          <LocalPortraitCard key={selectedPhoto.localFileUri} photoUri={selectedPhoto.localFileUri} />
+        </CollapsibleCard>
+      )}
 
+      <CollapsibleCard
+        title="Salvar receita personalizada"
+        summary="Slots C1–C3 e U1–U3 · exportar JSON"
+      >
         <View style={styles.slotRow}>
           {CUSTOM_SLOTS.map((slot) => {
             const occupied = customRecipes.some((r) => r.slot === slot);
@@ -565,7 +769,7 @@ export const RawStudioScreen: React.FC = () => {
           <TextInput
             value={recipeName}
             onChangeText={setRecipeName}
-            placeholder="Ex: Paulista Chuva 800T Autoral"
+            placeholder="Nome da receita"
             placeholderTextColor={COLORS.textMuted}
             style={styles.input}
           />
@@ -576,7 +780,7 @@ export const RawStudioScreen: React.FC = () => {
 
         <View style={styles.exportRow}>
           <Pressable onPress={handleExportJson} style={styles.ghostBtn}>
-            <Text style={styles.ghostBtnText}>Exportar / Copiar JSON da Receita</Text>
+            <Text style={styles.ghostBtnText}>Copiar JSON</Text>
           </Pressable>
           {exportedJson && (
             <Pressable onPress={() => setExportedJson(null)} style={styles.ghostBtn}>
@@ -592,7 +796,7 @@ export const RawStudioScreen: React.FC = () => {
             </Text>
           </View>
         )}
-      </View>
+      </CollapsibleCard>
     </ScrollView>
   );
 };
@@ -613,48 +817,96 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     gap: 10,
   },
-  eyebrow: {
-    color: COLORS.amber,
-    fontSize: 9,
-    fontWeight: '800',
-    letterSpacing: 1.1,
+  engineBadge: {
+    position: 'absolute',
+    left: 10,
+    top: 10,
+    backgroundColor: 'rgba(9,10,12,0.78)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.14)',
+    borderRadius: 6,
+    paddingHorizontal: 7,
+    paddingVertical: 3,
+  },
+  engineBadgeText: {
+    color: COLORS.textSecondary,
+    fontSize: 9.5,
+    fontWeight: '700',
     ...TABULAR_NUMS,
+  },
+  photoSaveBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 10,
+    borderTopWidth: 1,
+    borderTopColor: COLORS.borderHairline,
+    backgroundColor: COLORS.chassis,
+  },
+  savePrimaryBtn: {
+    flex: 1,
+    minHeight: 38,
+    borderRadius: RADIUS.sm,
+    backgroundColor: COLORS.amber,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 12,
+  },
+  savePrimaryBtnText: {
+    color: COLORS.obsidian,
+    fontSize: 12.5,
+    fontWeight: '800',
+  },
+  saveSecondaryBtn: {
+    minHeight: 38,
+    borderRadius: RADIUS.sm,
+    borderWidth: 1,
+    borderColor: COLORS.borderStrong,
+    backgroundColor: COLORS.elevated,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 12,
+  },
+  saveSecondaryBtnText: {
+    color: COLORS.textPrimary,
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  saveGhostBtn: {
+    minHeight: 38,
+    borderRadius: RADIUS.sm,
+    borderWidth: 1,
+    borderColor: COLORS.borderHairline,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 10,
+  },
+  saveGhostBtnText: {
+    color: COLORS.textSecondary,
+    fontSize: 11.5,
+    fontWeight: '600',
+  },
+  btnDisabled: {
+    opacity: 0.55,
+  },
+  headerText: {
+    flex: 1,
+    gap: 2,
   },
   title: {
     color: COLORS.textPrimary,
     fontSize: 20,
-    fontWeight: '800',
-    marginTop: 2,
+    fontWeight: '700',
+  },
+  subtitle: {
+    color: COLORS.textSecondary,
+    fontSize: 12,
   },
   headerBtns: {
     flexDirection: 'row',
-    gap: 8,
-  },
-  ghostBtn: {
-    backgroundColor: COLORS.machined,
-    borderWidth: 1,
-    borderColor: COLORS.borderHairline,
-    borderRadius: RADIUS.pill,
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-  },
-  ghostBtnText: {
-    color: COLORS.textPrimary,
-    fontSize: 11,
-    fontWeight: '700',
-  },
-  amberBtn: {
-    backgroundColor: COLORS.amber,
-    borderRadius: RADIUS.pill,
-    paddingHorizontal: 14,
-    paddingVertical: 7,
+    gap: 7,
     alignItems: 'center',
-    justifyContent: 'center',
-  },
-  amberBtnText: {
-    color: COLORS.textInverse,
-    fontSize: 11,
-    fontWeight: '800',
   },
   stageCard: {
     backgroundColor: COLORS.chassis,
@@ -662,24 +914,24 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: COLORS.borderHairline,
     padding: 10,
-    gap: 8,
+    gap: 9,
   },
   stageTopBar: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
     gap: 8,
   },
   sceneChips: {
     gap: 6,
+    paddingRight: 4,
   },
   miniChip: {
-    backgroundColor: COLORS.machined,
+    backgroundColor: COLORS.obsidian,
     borderWidth: 1,
     borderColor: COLORS.borderSubtle,
     borderRadius: RADIUS.pill,
     paddingHorizontal: 10,
-    paddingVertical: 4,
+    paddingVertical: 5,
   },
   miniChipActive: {
     backgroundColor: COLORS.amberSoft,
@@ -688,37 +940,41 @@ const styles = StyleSheet.create({
   miniChipText: {
     color: COLORS.textSecondary,
     fontSize: 10,
-    fontWeight: '700',
+    fontWeight: '600',
   },
   miniChipTextActive: {
     color: COLORS.amber,
   },
   compareBtn: {
-    backgroundColor: COLORS.machined,
+    backgroundColor: COLORS.obsidian,
     borderWidth: 1,
-    borderColor: COLORS.borderStrong,
+    borderColor: COLORS.borderHairline,
     borderRadius: RADIUS.pill,
     paddingHorizontal: 10,
-    paddingVertical: 4,
+    paddingVertical: 6,
   },
   compareBtnActive: {
-    backgroundColor: COLORS.cyanSoft,
-    borderColor: COLORS.cyan,
+    borderColor: COLORS.amber,
+    backgroundColor: COLORS.amberSoft,
   },
   compareBtnText: {
-    color: COLORS.textPrimary,
-    fontSize: 9,
-    fontWeight: '800',
+    color: COLORS.textSecondary,
+    fontSize: 10,
+    fontWeight: '700',
   },
   compareBtnTextActive: {
-    color: COLORS.cyan,
+    color: COLORS.amber,
   },
   previewViewport: {
-    height: 220,
+    height: 290,
     borderRadius: RADIUS.md,
     overflow: 'hidden',
-    position: 'relative',
     backgroundColor: '#050608',
+    borderWidth: 1.5,
+    borderColor: 'rgba(255,255,255,0.14)',
+    borderTopColor: 'rgba(0,0,0,0.92)',
+    borderBottomColor: 'rgba(255,255,255,0.24)',
+    position: 'relative',
   },
   previewImg: {
     width: '100%',
@@ -726,30 +982,21 @@ const styles = StyleSheet.create({
   },
   beforeCurtain: {
     position: 'absolute',
-    left: 0,
     top: 0,
+    left: 0,
     bottom: 0,
     overflow: 'hidden',
-    borderRightWidth: 2,
-    borderRightColor: COLORS.cyan,
+    borderRightWidth: 1,
+    borderRightColor: COLORS.amber,
   },
   curtainBadgeLeft: {
     position: 'absolute',
-    top: 8,
     left: 8,
-    backgroundColor: 'rgba(9,10,12,0.82)',
+    bottom: 8,
+    backgroundColor: COLORS.hudGlassStrong,
+    borderRadius: RADIUS.xs,
     paddingHorizontal: 7,
     paddingVertical: 3,
-    borderRadius: 5,
-  },
-  curtainBadgeRight: {
-    position: 'absolute',
-    top: 8,
-    right: 8,
-    backgroundColor: 'rgba(9,10,12,0.82)',
-    paddingHorizontal: 7,
-    paddingVertical: 3,
-    borderRadius: 5,
   },
   curtainBadgeText: {
     color: COLORS.textPrimary,
@@ -757,16 +1004,13 @@ const styles = StyleSheet.create({
     fontWeight: '800',
     ...TABULAR_NUMS,
   },
-  curtainBadgeTextAmber: {
-    color: COLORS.amber,
-    fontSize: 9,
-    fontWeight: '800',
-    ...TABULAR_NUMS,
-  },
   histOverlay: {
     position: 'absolute',
     right: 8,
-    bottom: 8,
+    top: 8,
+    backgroundColor: COLORS.hudGlassStrong,
+    borderRadius: RADIUS.sm,
+    padding: 4,
   },
   splitBarRow: {
     flexDirection: 'row',
@@ -774,42 +1018,188 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
   },
   splitLabel: {
-    color: COLORS.cyan,
+    color: COLORS.textSecondary,
     fontSize: 11,
-    fontWeight: '700',
     ...TABULAR_NUMS,
   },
   splitPresets: {
     flexDirection: 'row',
-    gap: 6,
-  },
-  diffLine: {
-    color: COLORS.textSecondary,
-    fontSize: 11,
+    gap: 5,
   },
   section: {
-    gap: 8,
+    gap: 10,
   },
-  sectionHead: {
-    flexDirection: 'row',
-    alignItems: 'baseline',
-    justifyContent: 'space-between',
-  },
-  sectionTitle: {
-    color: COLORS.textPrimary,
-    fontSize: 14,
-    fontWeight: '800',
-  },
-  sectionSub: {
-    color: COLORS.textMuted,
-    fontSize: 11,
+  sectionLabel: {
+    color: COLORS.textSecondary,
+    fontSize: 12,
+    fontWeight: '600',
   },
   recipeCardsRow: {
-    gap: 9,
-    paddingVertical: 2,
+    gap: 8,
+    paddingRight: 4,
   },
   recipeCard: {
-    width: 196,
+    width: 124,
+    minHeight: 106,
+    backgroundColor: '#12151C',
+    borderRadius: RADIUS.sm,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.12)',
+    paddingHorizontal: 6,
+    paddingVertical: 5,
+    justifyContent: 'space-between',
+    gap: 5,
+  },
+  recipeCardActive: {
+    borderColor: COLORS.amber,
+    backgroundColor: 'rgba(245, 166, 35, 0.12)',
+  },
+  recipeCardInner: {
+    flex: 1,
+    paddingHorizontal: 4,
+    gap: 6,
+    justifyContent: 'space-between',
+  },
+  recipeFooterRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  recipeSlotActive: {
+    color: COLORS.amber,
+  },
+  stageCardMachined: {
+    overflow: 'hidden',
+    position: 'relative',
+    borderColor: 'rgba(255,255,255,0.16)',
+    borderTopColor: 'rgba(255,255,255,0.28)',
+    borderBottomColor: 'rgba(0,0,0,0.88)',
+  },
+  swatchBar: {
+    flexDirection: 'row',
+    height: 10,
+    borderRadius: 5,
+    overflow: 'hidden',
+  },
+  swatchBlock: {
+    flex: 1,
+  },
+  recipeCardName: {
+    color: COLORS.textSecondary,
+    fontSize: 11,
+    fontWeight: '600',
+    lineHeight: 14,
+    flex: 1,
+  },
+  recipeCardNameActive: {
+    color: COLORS.textPrimary,
+  },
+  recipeSlot: {
+    color: COLORS.textMuted,
+    fontSize: 9,
+    fontWeight: '700',
+    ...TABULAR_NUMS,
+  },
+  recipeInfo: {
+    backgroundColor: COLORS.chassis,
+    borderRadius: RADIUS.md,
+    borderWidth: 1,
+    borderColor: COLORS.borderSubtle,
+    padding: 11,
+    gap: 4,
+  },
+  recipeInfoTitle: {
+    color: COLORS.textPrimary,
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  recipeInfoLine: {
+    color: COLORS.textSecondary,
+    fontSize: 11,
+    lineHeight: 16,
+  },
+  textDangerBtn: {
+    minHeight: 34,
+    justifyContent: 'center',
+    alignSelf: 'flex-start',
+  },
+  textDanger: {
+    color: COLORS.crimson,
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  groupTabs: {
+    flexDirection: 'row',
+    gap: 4,
+    backgroundColor: COLORS.chassis,
+    borderWidth: 1,
+    borderColor: COLORS.borderHairline,
+    borderRadius: RADIUS.md,
+    padding: 3,
+  },
+  groupTab: {
+    flex: 1,
+    minHeight: 38,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: RADIUS.sm,
+  },
+  groupTabActive: {
+    backgroundColor: COLORS.elevated,
+  },
+  groupTabText: {
+    color: COLORS.textSecondary,
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  groupTabTextActive: {
+    color: COLORS.textPrimary,
+  },
+  subControlBox: {
+    backgroundColor: COLORS.chassis,
+    borderRadius: RADIUS.md,
+    borderWidth: 1,
+    borderColor: COLORS.borderSubtle,
+    padding: 11,
+    gap: 9,
+  },
+  subRowBetween: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  subControlLabel: {
+    color: COLORS.textSecondary,
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  togglePill: {
+    backgroundColor: COLORS.obsidian,
+    borderWidth: 1,
+    borderColor: COLORS.borderHairline,
+    borderRadius: RADIUS.pill,
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+  },
+  togglePillActive: {
+    backgroundColor: COLORS.amberSoft,
+    borderColor: COLORS.amber,
+  },
+  togglePillText: {
+    color: COLORS.textSecondary,
+    fontSize: 10,
+    fontWeight: '700',
+  },
+  togglePillTextActive: {
+    color: COLORS.amber,
+  },
+  optionRow: {
+    flexDirection: 'row',
+    gap: 6,
+    flexWrap: 'wrap',
+  },
+  slidersCard: {
     backgroundColor: COLORS.chassis,
     borderRadius: RADIUS.md,
     borderWidth: 1,
@@ -817,151 +1207,14 @@ const styles = StyleSheet.create({
     padding: 11,
     gap: 4,
   },
-  recipeCardActive: {
-    borderColor: COLORS.amber,
-    backgroundColor: '#16171C',
-  },
-  recipeCardTop: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 2,
-  },
-  recipeBadge: {
-    color: COLORS.textSecondary,
-    fontSize: 9,
-    fontWeight: '800',
-    backgroundColor: COLORS.machined,
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: 4,
-    ...TABULAR_NUMS,
-  },
-  recipeBadgeActive: {
-    color: COLORS.textInverse,
-    backgroundColor: COLORS.amber,
-  },
-  swatchBar: {
-    flexDirection: 'row',
-    gap: 2,
-  },
-  swatchBlock: {
-    width: 12,
-    height: 12,
-    borderRadius: 3,
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.12)',
-  },
-  recipeCardName: {
-    color: COLORS.textPrimary,
-    fontSize: 13,
-    fontWeight: '800',
-  },
-  recipeInspired: {
-    color: COLORS.amber,
-    fontSize: 10,
-    fontWeight: '600',
-  },
-  recipeBestFor: {
-    color: COLORS.textSecondary,
-    fontSize: 10,
-    lineHeight: 14,
-  },
-  deleteCustomBtn: {
-    marginTop: 4,
-    alignSelf: 'flex-start',
-    paddingHorizontal: 7,
-    paddingVertical: 2,
-    borderRadius: 4,
-    backgroundColor: COLORS.crimsonSoft,
-  },
-  deleteCustomText: {
-    color: COLORS.crimson,
-    fontSize: 9,
-    fontWeight: '700',
-  },
-  groupTabs: {
-    flexDirection: 'row',
-    gap: 6,
-  },
-  groupTab: {
-    flex: 1,
-    backgroundColor: COLORS.chassis,
-    borderWidth: 1,
-    borderColor: COLORS.borderHairline,
-    borderRadius: RADIUS.sm,
-    paddingVertical: 8,
-    alignItems: 'center',
-  },
-  groupTabActive: {
-    backgroundColor: COLORS.amberSoft,
-    borderColor: COLORS.amber,
-  },
-  groupTabText: {
-    color: COLORS.textSecondary,
-    fontSize: 10,
-    fontWeight: '800',
-  },
-  groupTabTextActive: {
-    color: COLORS.amber,
-  },
-  subControlBox: {
-    backgroundColor: COLORS.chassis,
-    borderRadius: RADIUS.md,
-    borderWidth: 1,
-    borderColor: COLORS.borderHairline,
-    padding: 10,
-    gap: 8,
-  },
-  subRowBetween: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  subControlLabel: {
-    color: COLORS.textPrimary,
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  togglePill: {
-    backgroundColor: COLORS.machined,
-    borderWidth: 1,
-    borderColor: COLORS.borderHairline,
-    borderRadius: RADIUS.pill,
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-  },
-  togglePillActive: {
-    backgroundColor: COLORS.textPrimary,
-    borderColor: COLORS.textPrimary,
-  },
-  togglePillText: {
-    color: COLORS.textSecondary,
-    fontSize: 10,
-    fontWeight: '800',
-  },
-  togglePillTextActive: {
-    color: COLORS.textInverse,
-  },
-  optionRow: {
-    flexDirection: 'row',
-    gap: 6,
-  },
-  slidersCard: {
-    backgroundColor: COLORS.chassis,
-    borderRadius: RADIUS.md,
-    borderWidth: 1,
-    borderColor: COLORS.borderHairline,
-    padding: 10,
-    gap: 8,
-  },
   sliderRow: {
-    padding: 6,
+    paddingVertical: 8,
+    paddingHorizontal: 6,
     borderRadius: RADIUS.sm,
-    gap: 4,
+    gap: 7,
   },
   sliderRowSelected: {
-    backgroundColor: 'rgba(245, 166, 35, 0.06)',
+    backgroundColor: COLORS.obsidian,
   },
   sliderTop: {
     flexDirection: 'row',
@@ -971,12 +1224,12 @@ const styles = StyleSheet.create({
   sliderLabel: {
     color: COLORS.textPrimary,
     fontSize: 12,
-    fontWeight: '700',
+    fontWeight: '600',
   },
   sliderVal: {
-    color: COLORS.amber,
+    color: COLORS.textSecondary,
     fontSize: 11,
-    fontWeight: '800',
+    fontWeight: '700',
     ...TABULAR_NUMS,
   },
   sliderControls: {
@@ -985,9 +1238,9 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   stepBtn: {
-    width: 26,
-    height: 26,
-    borderRadius: 6,
+    width: 32,
+    height: 32,
+    borderRadius: 16,
     backgroundColor: COLORS.machined,
     borderWidth: 1,
     borderColor: COLORS.borderHairline,
@@ -996,15 +1249,18 @@ const styles = StyleSheet.create({
   },
   stepBtnText: {
     color: COLORS.textPrimary,
-    fontSize: 14,
-    fontWeight: '700',
+    fontSize: 16,
+    fontWeight: '600',
+    lineHeight: 18,
   },
   rangeWrap: {
     flex: 1,
+    height: 26,
+    justifyContent: 'center',
   },
   nativeTrack: {
-    height: 6,
-    borderRadius: 3,
+    height: 4,
+    borderRadius: 2,
     backgroundColor: COLORS.machined,
     overflow: 'hidden',
   },
@@ -1012,62 +1268,50 @@ const styles = StyleSheet.create({
     height: '100%',
     backgroundColor: COLORS.amber,
   },
-  hintBox: {
-    marginTop: 4,
-    backgroundColor: '#0C0E13',
-    borderRadius: RADIUS.sm,
-    borderWidth: 1,
-    borderColor: COLORS.borderBrass,
-    padding: 10,
-    gap: 3,
-  },
-  hintEyebrow: {
-    color: COLORS.amber,
-    fontSize: 9,
-    fontWeight: '800',
-    letterSpacing: 0.9,
-  },
   hintText: {
-    color: COLORS.textSecondary,
+    color: COLORS.textMuted,
     fontSize: 11,
     lineHeight: 16,
+    paddingTop: 6,
+    borderTopWidth: 1,
+    borderTopColor: COLORS.borderSubtle,
   },
-  saveCard: {
-    backgroundColor: COLORS.chassis,
-    borderRadius: RADIUS.lg,
-    borderWidth: 1,
-    borderColor: COLORS.borderHairline,
-    padding: 13,
-    gap: 10,
+  embeddedCard: {
+    paddingHorizontal: 0,
+    paddingBottom: 0,
+    paddingTop: 6,
   },
   slotRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: 6,
   },
   slotBtn: {
-    flex: 1,
-    backgroundColor: COLORS.machined,
+    minWidth: 44,
+    minHeight: 36,
+    paddingHorizontal: 10,
+    borderRadius: RADIUS.sm,
+    backgroundColor: COLORS.obsidian,
     borderWidth: 1,
     borderColor: COLORS.borderHairline,
-    borderRadius: RADIUS.sm,
-    paddingVertical: 7,
     alignItems: 'center',
+    justifyContent: 'center',
   },
   slotBtnActive: {
-    backgroundColor: COLORS.amber,
     borderColor: COLORS.amber,
+    backgroundColor: COLORS.amberSoft,
   },
   slotBtnOccupied: {
-    borderColor: COLORS.cyan,
+    borderColor: COLORS.borderStrong,
   },
   slotBtnText: {
     color: COLORS.textSecondary,
     fontSize: 11,
-    fontWeight: '800',
+    fontWeight: '700',
     ...TABULAR_NUMS,
   },
   slotBtnTextActive: {
-    color: COLORS.textInverse,
+    color: COLORS.amber,
   },
   saveInputRow: {
     flexDirection: 'row',
@@ -1075,12 +1319,12 @@ const styles = StyleSheet.create({
   },
   input: {
     flex: 1,
-    backgroundColor: '#0B0D11',
+    minHeight: 40,
+    backgroundColor: COLORS.obsidian,
     borderWidth: 1,
     borderColor: COLORS.borderHairline,
     borderRadius: RADIUS.sm,
-    paddingHorizontal: 10,
-    paddingVertical: 8,
+    paddingHorizontal: 11,
     color: COLORS.textPrimary,
     fontSize: 12,
   },
@@ -1088,16 +1332,46 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     gap: 8,
   },
+  ghostBtn: {
+    backgroundColor: COLORS.machined,
+    borderWidth: 1,
+    borderColor: COLORS.borderHairline,
+    borderRadius: RADIUS.pill,
+    paddingHorizontal: 12,
+    minHeight: 36,
+    paddingVertical: 7,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  ghostBtnText: {
+    color: COLORS.textPrimary,
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  amberBtn: {
+    backgroundColor: COLORS.amber,
+    borderRadius: RADIUS.pill,
+    paddingHorizontal: 13,
+    minHeight: 36,
+    paddingVertical: 7,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  amberBtnText: {
+    color: COLORS.textInverse,
+    fontSize: 11,
+    fontWeight: '700',
+  },
   jsonBox: {
-    backgroundColor: '#090A0C',
+    backgroundColor: '#07080A',
     borderRadius: RADIUS.sm,
     borderWidth: 1,
     borderColor: COLORS.borderSubtle,
     padding: 10,
   },
   jsonText: {
-    color: COLORS.cyan,
-    fontSize: 10,
+    color: COLORS.textSecondary,
+    fontSize: 9,
     ...TABULAR_NUMS,
   },
 });

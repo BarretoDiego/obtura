@@ -4,7 +4,36 @@ export type HardwareShutterAction = 'capture' | 'burst_tick' | 'ev_up' | 'ev_dow
 
 export type WidgetType = 'quick_shoot' | 'mission_light' | 'compact_shutter';
 
-export type HapticStyle = 'tick' | 'detent' | 'shutter' | 'lock';
+export type HapticStyle =
+  | 'tick'
+  | 'detent'
+  | 'shutter'
+  | 'lock'
+  | 'dial_tick'
+  | 'dial_major'
+  | 'dial_limit'
+  | 'shutter_half'
+  | 'shutter_release'
+  | 'lens_bayonet'
+  | 'recipe_detent'
+  | 'level_lock'
+  | 'save_confirm'
+  | 'error_bump';
+
+export interface HardwareFeedbackProfile {
+  hasVibrator: boolean;
+  hasAmplitudeControl: boolean;
+  supportsPrimitives: boolean;
+  supportedPrimitives: string[];
+  hapticTier: 'lra_primitives' | 'amplitude_waveform' | 'predefined' | 'basic' | 'none';
+  hapticChannel?: string;
+  systemTouchEnabled?: boolean;
+  hasRotationSensor: boolean;
+  hasAmbientLightSensor: boolean;
+  manufacturer: string;
+  deviceModel: string;
+  sdkInt: number;
+}
 
 export type TailscaleSyncStatus =
   | 'connected'
@@ -61,6 +90,7 @@ export interface OrientationTelemetry {
   horizonDeg: number;
   isLevel: boolean;
   exifOrientationDegrees: 0 | 90 | 180 | 270;
+  ambientLux?: number | null;
   timestamp: number;
 }
 

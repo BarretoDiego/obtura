@@ -95,7 +95,11 @@ class ProCameraController {
           oisEnabled = (map["oisEnabled"] as? Boolean) ?: previous.oisEnabled,
           noiseReductionMode = (map["noiseReductionMode"] as? String) ?: previous.noiseReductionMode,
           edgeMode = (map["edgeMode"] as? String) ?: previous.edgeMode,
-          captureFormat = (map["captureFormat"] as? String) ?: previous.captureFormat,
+          captureFormat = when (val fmt = (map["captureFormat"] as? String) ?: previous.captureFormat) {
+            "raw+jpeg" -> "raw_plus_jpeg"
+            "raw" -> "raw_dng"
+            else -> fmt
+          },
           bracketingMode = (map["bracketingMode"] as? String) ?: previous.bracketingMode,
           aspectRatio = (map["aspectRatio"] as? String) ?: previous.aspectRatio,
         )

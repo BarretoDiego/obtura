@@ -7,6 +7,7 @@ WORKDIR /src
 
 COPY server /src/server
 COPY web /src/web
+COPY app/src/raw/expanded-recipes.json /src/app/src/raw/expanded-recipes.json
 
 WORKDIR /src/server
 RUN cargo build --release --locked

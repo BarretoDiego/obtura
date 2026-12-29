@@ -45,7 +45,10 @@ fn load_demo_scene_asset(
             return (bytes.to_vec(), "image/jpeg".to_string());
         }
     }
-    (fallback_svg.as_bytes().to_vec(), "image/svg+xml".to_string())
+    (
+        fallback_svg.as_bytes().to_vec(),
+        "image/svg+xml".to_string(),
+    )
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -75,9 +78,9 @@ pub struct RichPhotoMetadata {
     pub dual_sync_delta_ms: Option<u32>,
 
     // Location / Environment
-    pub latitude: f64,
-    pub longitude: f64,
-    pub altitude_meters: f32,
+    pub latitude: Option<f64>,
+    pub longitude: Option<f64>,
+    pub altitude_meters: Option<f32>,
     pub compass_heading_deg: f32,
     pub compass_cardinal: String,
     pub pitch_deg: f32,
@@ -216,7 +219,11 @@ pub fn write_file_atomic(dst: &Path, data: &[u8]) -> Result<(), String> {
     fs::write(&tmp, data).map_err(|e| format!("write {}: {e}", tmp.display()))?;
     if let Err(e) = fs::rename(&tmp, dst) {
         let _ = fs::remove_file(&tmp);
-        return Err(format!("rename {} -> {}: {e}", tmp.display(), dst.display()));
+        return Err(format!(
+            "rename {} -> {}: {e}",
+            tmp.display(),
+            dst.display()
+        ));
     }
     Ok(())
 }
@@ -304,8 +311,8 @@ impl Store {
 
         let recipes_path = abs_dir.join("recipes.json");
         let custom_recipes = if recipes_path.exists() {
-            let data = fs::read_to_string(&recipes_path)
-                .map_err(|e| format!("read recipes.json: {e}"))?;
+            let data =
+                fs::read_to_string(&recipes_path).map_err(|e| format!("read recipes.json: {e}"))?;
             let idx: RecipesIndexFile =
                 serde_json::from_str(&data).map_err(|e| format!("parse recipes.json: {e}"))?;
             idx.recipes
@@ -551,7 +558,12 @@ impl Store {
             rec.image_content_type = detect_content_type(&input.image_bytes).to_string();
         }
         if rec.format.trim().is_empty() {
-            rec.format = if input.raw_bytes.as_ref().map(|b| !b.is_empty()).unwrap_or(false) {
+            rec.format = if input
+                .raw_bytes
+                .as_ref()
+                .map(|b| !b.is_empty())
+                .unwrap_or(false)
+            {
                 "raw+jpeg".to_string()
             } else if rec.image_content_type.to_ascii_lowercase().contains("heif")
                 || rec.image_content_type.to_ascii_lowercase().contains("heic")
@@ -678,7 +690,10 @@ impl Store {
             return Err("absolute media path not allowed".to_string());
         }
         for comp in path.components() {
-            if matches!(comp, Component::ParentDir | Component::RootDir | Component::Prefix(_)) {
+            if matches!(
+                comp,
+                Component::ParentDir | Component::RootDir | Component::Prefix(_)
+            ) {
                 return Err("path traversal not allowed".to_string());
             }
         }
@@ -860,9 +875,9 @@ impl Store {
                         hyperfocal_meters: 2.9,
                         bracketing_mode: "Desligado".into(),
                         dual_sync_delta_ms: Some(4),
-                        latitude: -23.561414,
-                        longitude: -46.655881,
-                        altitude_meters: 819.0,
+                        latitude: Some(-23.561414),
+                        longitude: Some(-46.655881),
+                        altitude_meters: Some(819.0),
                         compass_heading_deg: 312.0,
                         compass_cardinal: "NO".into(),
                         pitch_deg: -2.4,
@@ -965,9 +980,9 @@ impl Store {
                         hyperfocal_meters: 11.8,
                         bracketing_mode: "Desligado".into(),
                         dual_sync_delta_ms: Some(6),
-                        latitude: -23.539871,
-                        longitude: -46.652492,
-                        altitude_meters: 762.0,
+                        latitude: Some(-23.539871),
+                        longitude: Some(-46.652492),
+                        altitude_meters: Some(762.0),
                         compass_heading_deg: 266.0,
                         compass_cardinal: "O".into(),
                         pitch_deg: 1.2,
@@ -1070,9 +1085,9 @@ impl Store {
                         hyperfocal_meters: 1.1,
                         bracketing_mode: "Desligado".into(),
                         dual_sync_delta_ms: None,
-                        latitude: -23.546590,
-                        longitude: -46.644510,
-                        altitude_meters: 758.0,
+                        latitude: Some(-23.546590),
+                        longitude: Some(-46.644510),
+                        altitude_meters: Some(758.0),
                         compass_heading_deg: 142.0,
                         compass_cardinal: "SE".into(),
                         pitch_deg: 8.5,
@@ -1175,9 +1190,9 @@ impl Store {
                         hyperfocal_meters: 2.9,
                         bracketing_mode: "Desligado".into(),
                         dual_sync_delta_ms: None,
-                        latitude: -23.555920,
-                        longitude: -46.635540,
-                        altitude_meters: 774.0,
+                        latitude: Some(-23.555920),
+                        longitude: Some(-46.635540),
+                        altitude_meters: Some(774.0),
                         compass_heading_deg: 185.0,
                         compass_cardinal: "S".into(),
                         pitch_deg: 4.1,
@@ -1279,9 +1294,9 @@ impl Store {
                         hyperfocal_meters: 11.8,
                         bracketing_mode: "AEB 3x ±1.0 EV".into(),
                         dual_sync_delta_ms: None,
-                        latitude: -23.776840,
-                        longitude: -46.302910,
-                        altitude_meters: 1042.0,
+                        latitude: Some(-23.776840),
+                        longitude: Some(-46.302910),
+                        altitude_meters: Some(1042.0),
                         compass_heading_deg: 118.0,
                         compass_cardinal: "ESE".into(),
                         pitch_deg: -3.2,
@@ -1383,9 +1398,9 @@ impl Store {
                         hyperfocal_meters: 1.1,
                         bracketing_mode: "Desligado".into(),
                         dual_sync_delta_ms: None,
-                        latitude: -23.437120,
-                        longitude: -45.054820,
-                        altitude_meters: 3.0,
+                        latitude: Some(-23.437120),
+                        longitude: Some(-45.054820),
+                        altitude_meters: Some(3.0),
                         compass_heading_deg: 104.0,
                         compass_cardinal: "ESE".into(),
                         pitch_deg: -1.1,
@@ -1443,9 +1458,7 @@ fn matches_lens(rec: &CaptureRecord, filter: &str) -> bool {
         "13" | "13mm" | "uw" | "ultrawide" | "0.6x" => {
             rec.equiv35mm <= 16 || lid.contains("ultra") || lid.contains("13")
         }
-        "24" | "24mm" | "wide" | "1x" => {
-            (20..=35).contains(&rec.equiv35mm) || lid.contains("24")
-        }
+        "24" | "24mm" | "wide" | "1x" => (20..=35).contains(&rec.equiv35mm) || lid.contains("24"),
         "69" | "69mm" | "tele" | "3x" => {
             rec.equiv35mm >= 50 || lid.contains("tele") || lid.contains("69")
         }

@@ -40,6 +40,7 @@ const VALID_CATEGORIES: ReadonlySet<RecipeCategory> = new Set([
   'bw',
   'portrait',
   'landscape',
+  'texture',
   'custom',
 ]);
 

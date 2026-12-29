@@ -17,9 +17,6 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.os.Parcelable
-import android.os.VibrationEffect
-import android.os.Vibrator
-import android.os.VibratorManager
 import android.provider.MediaStore
 import android.provider.Settings
 import android.view.KeyEvent
@@ -69,6 +66,7 @@ class ObturaSystemModule : Module(), SensorEventListener {
 
   private var sensorManager: SensorManager? = null
   private var rotationSensor: Sensor? = null
+  private var lightSensor: Sensor? = null
   private var orientationActive: Boolean = false
   private var lastOrientationEmitMs: Long = 0L
   private var orientationIntervalMs: Long = 50L
@@ -78,6 +76,9 @@ class ObturaSystemModule : Module(), SensorEventListener {
   private var smoothedPitchDeg: Float = 0f
   private var smoothedRollDeg: Float = 0f
   private var smoothedAzimuthDeg: Float = 0f
+  private var smoothedLux: Float? = null
+  private var wasLevel: Boolean = false
+  private var lastLevelLockHapticMs: Long = 0L
 
   override fun definition() = ModuleDefinition {
     Name("ObturaSystem")
@@ -109,6 +110,15 @@ class ObturaSystemModule : Module(), SensorEventListener {
         activeInstanceRef = null
       }
     }
+
+    Function("getScreenOrientationMode") {
+      ObturaScreenOrientation.preference(requireContext())
+    }
+
+    AsyncFunction("setScreenOrientationMode") { mode: String ->
+      val activity = appContext.currentActivity ?: return@AsyncFunction false
+      ObturaScreenOrientation.save(activity, mode)
+    }.runOnQueue(expo.modules.kotlin.functions.Queues.MAIN)
 
     Function("getLaunchCameraIntent") {
       val intent = appContext.currentActivity?.intent
@@ -148,6 +158,10 @@ class ObturaSystemModule : Module(), SensorEventListener {
 
     Function("getHardwareShutterMode") {
       hardwareShutterMode
+    }
+
+    Function("getHardwareFeedbackProfile") {
+      ObturaHaptics.inspectHardwareProfile(requireContext())
     }
 
     Function("triggerMechanicalHaptic") { style: String ->
@@ -377,39 +391,7 @@ class ObturaSystemModule : Module(), SensorEventListener {
   }
 
   private fun triggerMechanicalHapticInternal(style: String): Boolean {
-    val ctx = requireContext()
-    val vibrator: Vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-      val manager = ctx.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
-      manager?.defaultVibrator ?: return false
-    } else {
-      @Suppress("DEPRECATION")
-      ctx.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator ?: return false
-    }
-
-    if (!vibrator.hasVibrator()) return false
-
-    val effect = when (style.lowercase(Locale.ROOT)) {
-      "tick" -> VibrationEffect.createPredefined(VibrationEffect.EFFECT_TICK)
-      "detent" -> VibrationEffect.createPredefined(VibrationEffect.EFFECT_CLICK)
-      "shutter" -> VibrationEffect.createPredefined(VibrationEffect.EFFECT_HEAVY_CLICK)
-      "lock" -> VibrationEffect.createPredefined(VibrationEffect.EFFECT_DOUBLE_CLICK)
-      else -> VibrationEffect.createPredefined(VibrationEffect.EFFECT_CLICK)
-    }
-
-    return try {
-      vibrator.vibrate(effect)
-      true
-    } catch (_: Throwable) {
-      val fallbackMs = when (style.lowercase(Locale.ROOT)) {
-        "tick" -> 8L
-        "detent" -> 14L
-        "shutter" -> 28L
-        "lock" -> 20L
-        else -> 14L
-      }
-      vibrator.vibrate(VibrationEffect.createOneShot(fallbackMs, VibrationEffect.DEFAULT_AMPLITUDE))
-      true
-    }
+    return ObturaHaptics.play(requireContext(), style)
   }
 
   private fun saveToMediaStoreWithExifInternal(options: Map<String, Any?>): Map<String, Any?> {
@@ -708,11 +690,15 @@ class ObturaSystemModule : Module(), SensorEventListener {
       ?: manager.getDefaultSensor(Sensor.TYPE_GAME_ROTATION_VECTOR)
       ?: return false
     rotationSensor = sensor
+    lightSensor = manager.getDefaultSensor(Sensor.TYPE_LIGHT)
 
     if (orientationActive) {
       manager.unregisterListener(this)
     }
     orientationActive = manager.registerListener(this, sensor, SensorManager.SENSOR_DELAY_UI)
+    lightSensor?.let { ls ->
+      manager.registerListener(this, ls, SensorManager.SENSOR_DELAY_NORMAL)
+    }
     return orientationActive
   }
 
@@ -725,6 +711,12 @@ class ObturaSystemModule : Module(), SensorEventListener {
 
   override fun onSensorChanged(event: SensorEvent) {
     if (!orientationActive) return
+    if (event.sensor.type == Sensor.TYPE_LIGHT) {
+      val rawLux = event.values.firstOrNull() ?: return
+      val prev = smoothedLux
+      smoothedLux = if (prev == null) rawLux else (prev * 0.75f + rawLux * 0.25f)
+      return
+    }
     val now = System.currentTimeMillis()
     if (now - lastOrientationEmitMs < orientationIntervalMs) return
     lastOrientationEmitMs = now
@@ -748,7 +740,14 @@ class ObturaSystemModule : Module(), SensorEventListener {
       270 -> -smoothedPitchDeg
       else -> smoothedRollDeg
     }
-    val isLevel = abs(horizonAngle) <= 1.5f
+    val isLevel = abs(horizonAngle) <= 1.2f
+    if (isLevel && !wasLevel && (now - lastLevelLockHapticMs) > 1500L) {
+      lastLevelLockHapticMs = now
+      appContext.reactContext?.let { ctx ->
+        ObturaHaptics.play(ctx, "level_lock")
+      }
+    }
+    wasLevel = isLevel
 
     sendEvent(
       EVENT_ORIENTATION_TELEMETRY,
@@ -759,6 +758,7 @@ class ObturaSystemModule : Module(), SensorEventListener {
         "horizonDeg" to (horizonAngle * 10f).roundToInt() / 10.0,
         "isLevel" to isLevel,
         "exifOrientationDegrees" to exifRotation,
+        "ambientLux" to smoothedLux?.let { (it * 10.0).roundToInt() / 10.0 },
         "timestamp" to now,
       ),
     )

@@ -434,7 +434,6 @@ class RawDngCapture(
     runCatching {
       val exif = ExifInterface(file.absolutePath)
       exif.setAttribute(ExifInterface.TAG_SOFTWARE, "Obtura (org.selfstream.obtura)")
-      exif.setAttribute(ExifInterface.TAG_ORIENTATION, exifOrientation(frame.orientationDegrees).toString())
       exif.saveAttributes()
     }
 

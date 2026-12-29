@@ -11,7 +11,7 @@ apps/obtura/
 │   ├── modules/obtura-system/   # Câmera Padrão Android, 3 Widgets, Quick Tile, Botão Volume/S Pen, WorkManager
 │   ├── plugins/                 # Expo Config Plugin (intents STILL_IMAGE_CAMERA, Lockscreen, Shortcuts)
 │   └── src/
-│       ├── raw/                 # Pipeline RAW não-destrutivo + 11 receitas clássicas + slots C1–C3/U1–U3
+│       ├── raw/                 # Pipeline RAW não-destrutivo + 35 receitas clássicas + slots C1–C3/U1–U3
 │       ├── learning/            # 120 micro-aulas, 24 missões relâmpago, Coach ao Vivo, Crítica e Atlas 530 locais
 │       ├── sync/                # Pareamento v2 (HMAC-SHA256 vetor 625877), cliente Companion e sidecar .XMP
 │       ├── components/          # Visor Ótico, Roda Mecânica Tátil, Histograma SVG, Widgets 3D
@@ -25,17 +25,29 @@ apps/obtura/
 ## Principais Recursos
 
 1. **Controle Hardware Galaxy S24 (Bridge Nativa Camera2)**
-   - Acesso direto às lentes físicas (`0.6x 13mm UW`, `1x 24mm 50MP`, `3x 69mm Tele`, `Front 26mm`), `CONTROL_AE_MODE_OFF` (ISO + obturador manuais), `CONTROL_AF_MODE_OFF` (foco em dioptrias + **Snap Focus hiperfocal**), balanço de branco em Kelvin/RGB, **RAW DNG 12/16-bit** via `DngCreator`, **AEB Bracketing**, **Câmeras Paralelas (Dual-Cam)** (`concurrentCameraIds` + multi-câmera lógica) e telemetria off-UI de histograma RGB/Luma, Zebra e Focus Peaking.
+   - Acesso direto às lentes físicas (`0.6x 13mm UW`, `1x 24mm 50MP`, `3x 69mm Tele`, `Front 26mm`), `CONTROL_AE_MODE_OFF` (ISO + obturador manuais), `CONTROL_AF_MODE_OFF` (foco em dioptrias + **Snap Focus hiperfocal**), balanço de branco em Kelvin/RGB, **RAW DNG 12/16-bit** via `DngCreator`, **AEB Bracketing**, **Câmeras Paralelas (Dual-Cam)** (`concurrentCameraIds` + multi-câmera lógica) e telemetria off-UI em C++ NEON (`~2x` mais rápida) de histograma RGB/Luma, Zebra e Focus Peaking.
+   - **Visor ao vivo nativo**: o look selecionado recebe uma prévia simplificada em tempo real no stream Camera2, com troca visual imediata de lente/dual-cam (PiP nativo) e guias de composição SVG no Android.
+   - **Interface progressiva**: níveis *Simples / Guiado / Pro* no visor e seções recolhíveis no restante do app para manter a experiência limpa sem esconder recursos avançados.
 2. **Integração Completa com Android OS**
    - **Câmera padrão do sistema** (`STILL_IMAGE_CAMERA`, `STILL_IMAGE_CAMERA_SECURE`, `IMAGE_CAPTURE` com `EXTRA_OUTPUT`, abertura na tela de bloqueio / duplo toque no botão lateral).
    - **3 Widgets de tela inicial** (Disparo Rápido 4×2, Missão & Luz SP NOAA 4×2, Obturador Compacto 2×1), **Quick Settings Tile** (*Obtura Snap*), **App Shortcuts**, disparo pelo **Botão de Volume / S Pen**, háptica mecânica, `MediaStore` + EXIF completo e sincronização em segundo plano via `WorkManager`.
 3. **Motor RAW & Receitas de Câmeras/Filmes Clássicos (App + Rust)**
-   - 11 receitas fiéis (**Ricoh GR Positive Film**, **Ricoh GR Hi-Contrast B&W**, **Leica M11 Monochrom**, **CineStill 800T com Halation & Pro-Mist Bloom**, **Fuji Classic Chrome**, **Fuji Classic Neg.**, **Kodak Portra 400**, **Kodak Tri-X 400**, **Fuji Velvia 50**, **Hasselblad HNCS**, **Sensor DNG Neutro**) + criação e sincronização de receitas customizadas em slots `C1–C3` / `U1–U3`.
+   - 35 receitas inspiradas em filmes, câmeras e acabamentos ópticos (**Ricoh GR Positive Film**, **Ricoh GR Hi-Contrast B&W**, **Leica M11 Monochrom**, **CineStill 800T com Halation & Pro-Mist Bloom**, **Fuji Classic Chrome**, **Fuji Classic Neg.**, **Kodak Portra 400**, **Kodak Tri-X 400**, **Fuji Velvia 50**, **Hasselblad HNCS**, **Sensor DNG Neutro**) + criação e sincronização de receitas customizadas em slots `C1–C3` / `U1–U3`.
 4. **Academia do Zero ao Profissional & Atlas de 530 Localidades**
    - **120 micro-aulas** em 10 patentes progressivas, **24 missões relâmpago (5–15 min)**, **18 aulas aprofundadas com quiz**, **Laboratório Ótico Hiperfocal**, **Coach ao Vivo** no visor e **530 localidades reais** (200 SP Capital, 100 Litoral SP, 100 Interior SP & Serras, 10 Entorno SP, 120 Brasil) com estilos, composição, preset de 1 toque e check-in de portfólio.
+   - **Guia visual por localidade**: cada local do Atlas traz uma cena de demonstração como referência de composição, não um registro do local, com guia de composição sobreposto, o que focar, pontos de atenção, 3 ângulos para tentar com lente sugerida, luz ideal e checklist de disparo.
 5. **Metadados Completos + Companion Rust + Ponte Revela / Google Fotos**
    - Metadados enriquecidos (EXIF, ótica/DOF/EV100, GPS/bússola/inclinação/fase solar, harmonia de cor, IPTC) e exportação de sidecar **`.xmp`** (`GET /v1/captures/{id}/xmp`).
    - Exclusivo na malha Tailscale/Headscale (`127.0.0.1:4600` → Tailnet `:8600`), Pareamento v2 (`HMAC-SHA256`, tokens SHA-256 individuais), deduplicação SHA-256, SSE em tempo real e ponte opcional para **Revela Photos Inbox / Google Fotos**.
+   - **Análise fotográfica instantânea** no Companion (`POST /v1/captures/{id}/analyze`): estatísticas reais da imagem (luminância, clipping, contraste, saturação, nitidez, ruído, dominante de cor), veredito, pontos fortes, melhorias, dicas e ajustes RAW sugeridos que podem ser aplicados direto no Lab RAW — em dezenas de milissegundos no binário release.
+
+## Escolher uma receita
+
+No **Lab**, use os filtros Retrato, Rua, Paisagem, Baixa luz, P&B e Texturas. Cada receita mostra a referência e uma situação de luz ou assunto em que vale tentar. Compare com o original, ajuste a aparência e salve uma cópia ou uma receita sua.
+
+A biblioteca tem 35 pontos de partida. Entre as novas opções estão Pro 400H, Astia e Portra 160 para retratos, Ektar e Provia para paisagens, Vision3 500T para baixa luz e HP5 Plus, T-Max e Delta 3200 em P&B. As texturas incluem difusão em altas luzes, vinheta óptica, grão médio e grão grosso.
+
+As receitas são interpretações do Obtura. O visual depende do sensor e da luz. A prévia ao vivo usa efeitos simplificados enquanto o Lab e o Companion processam a imagem após a captura.
 
 ## Desenvolvimento e Testes
 

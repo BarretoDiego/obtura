@@ -1,3 +1,4 @@
+import { recipesForFilter } from './recipeLibrary.ts';
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -40,8 +41,8 @@ function makeSolidImage(
 }
 
 describe('FAMOUS_FILM_RECIPES & metadata', () => {
-  it('contains all 11 built-in recipes with valid ranges and distinct short codes', () => {
-    assert.equal(FAMOUS_FILM_RECIPES.length, 11);
+  it('contains 35 built-in recipes with valid ranges and distinct short codes', () => {
+    assert.equal(FAMOUS_FILM_RECIPES.length, 35);
 
     const ids = new Set<string>();
     const shortCodes = new Set<string>();
@@ -283,7 +284,7 @@ describe('applyRawPixelPipeline', () => {
     );
   });
 
-  it('develops all 11 built-in recipes on a 32x32 rich gradient scene without NaN or corruption', () => {
+  it('develops every built-in recipe into a distinct rendition of a color gradient', () => {
     const w = 32;
     const h = 32;
     const scene = new Uint8ClampedArray(w * h * 4);
@@ -297,6 +298,7 @@ describe('applyRawPixelPipeline', () => {
       }
     }
 
+    const renditions = new Set<string>();
     for (const recipe of FAMOUS_FILM_RECIPES) {
       const out = applyRawPixelPipeline(scene, w, h, recipe.adjustments);
       assert.equal(out.length, scene.length);
@@ -304,6 +306,41 @@ describe('applyRawPixelPipeline', () => {
       assert.equal(hist.pixelCount, w * h);
       const preview = buildCssFilterPreview(recipe.adjustments);
       assert.ok(preview.filterString.length > 0);
+      const signature = Buffer.from(out).toString('base64');
+      assert.ok(!renditions.has(signature), `${recipe.id} did not produce a distinct rendition`);
+      renditions.add(signature);
+    }
+  });
+});
+
+describe('recipe library filters', () => {
+  it('keeps the active look within reach and exposes the full catalog by category', () => {
+    const featured = recipesForFilter(FAMOUS_FILM_RECIPES, 'featured', 'reflx-800t');
+    assert.equal(featured[0]?.id, 'reflx-800t');
+    assert.equal(new Set(featured.map((recipe) => recipe.id)).size, featured.length);
+    assert.equal(recipesForFilter(FAMOUS_FILM_RECIPES, 'all', '').length, 35);
+
+    const textures = recipesForFilter(FAMOUS_FILM_RECIPES, 'texture', '');
+    assert.deepEqual(textures.map((recipe) => recipe.id), [
+      'optical-promist-quarter', 'optical-veloptics', 'texture-grain-35', 'texture-grain-push',
+    ]);
+    const custom = createCustomRecipe({ name: 'Minha lente', category: 'texture', adjustments: {} });
+    assert.deepEqual(recipesForFilter([...FAMOUS_FILM_RECIPES, custom], 'custom', ''), [custom]);
+  });
+
+  it('renders distinct fine and pushed grain without making a color tint', () => {
+    const flatPhoto = new Uint8ClampedArray(32 * 32 * 4).fill(128);
+    const fairGrain = getBuiltInRecipeById('texture-grain-35')!;
+    const pushedGrain = getBuiltInRecipeById('texture-grain-push')!;
+    const render = (recipe: typeof fairGrain) => applyRawPixelPipeline(flatPhoto, 32, 32, recipe.adjustments);
+    const fine = render(fairGrain);
+    const coarse = render(pushedGrain);
+    const fineReds = fine.filter((_, index) => index % 4 === 0);
+    const coarseReds = coarse.filter((_, index) => index % 4 === 0);
+    assert.ok(Math.max(...coarseReds) - Math.min(...coarseReds) > Math.max(...fineReds) - Math.min(...fineReds));
+    for (let i = 0; i < coarse.length; i += 4) {
+      assert.equal(coarse[i], coarse[i + 1]);
+      assert.equal(coarse[i], coarse[i + 2]);
     }
   });
 });

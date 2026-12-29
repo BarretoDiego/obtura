@@ -1,3 +1,4 @@
+import expandedRecipeData from './expanded-recipes.json' with { type: 'json' };
 import type {
   AdjustmentGroupMeta,
   AdjustmentSliderMeta,
@@ -77,6 +78,15 @@ export const ADJUSTMENT_LIMITS: Record<
 function withBase(overrides: Partial<RawAdjustments>): RawAdjustments {
   return { ...DEFAULT_RAW_ADJUSTMENTS, ...overrides };
 }
+
+type ExpandedRecipe = Omit<FilmRecipe, 'adjustments'> & {
+  adjustments: Partial<RawAdjustments>;
+};
+
+const EXPANDED_RECIPES = (expandedRecipeData as ExpandedRecipe[]).map((recipe): FilmRecipe => ({
+  ...recipe,
+  adjustments: withBase(recipe.adjustments),
+}));
 
 export const FAMOUS_FILM_RECIPES: FilmRecipe[] = [
   {
@@ -492,6 +502,7 @@ export const FAMOUS_FILM_RECIPES: FilmRecipe[] = [
       aspectRatio: '4:3',
     },
   },
+  ...EXPANDED_RECIPES,
 ];
 
 export const ADJUSTMENT_SLIDERS: AdjustmentSliderMeta[] = [

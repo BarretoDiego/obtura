@@ -20,6 +20,7 @@ import {
   formatLocalTime,
   getCachedWidgetState,
   getDefaultCameraStatus,
+  getHardwareFeedbackProfile,
   getHardwareShutterMode,
   getLaunchCameraIntent,
   getSimulatedPinnedWidgets,
@@ -332,7 +333,7 @@ describe('Web/Demo fallback system integration APIs', () => {
 });
 
 describe('Expo Config Plugin: withObturaAndroidSystem', () => {
-  test('injects lock screen flags, camera intent filters, obtura:// scheme, and shortcuts idempotently', () => {
+  test('scopes lock screen behavior to the activity, declares camera intent filters, obtura:// scheme, and shortcuts idempotently', () => {
     const manifest = {
       manifest: {
         application: [
@@ -357,8 +358,8 @@ describe('Expo Config Plugin: withObturaAndroidSystem', () => {
     const twice = configPlugin.applyObturaManifestModifications(once);
     const activity = twice.manifest.application[0].activity[0];
 
-    assert.equal(activity.$['android:showWhenLocked'], 'true');
-    assert.equal(activity.$['android:turnScreenOn'], 'true');
+    assert.equal(activity.$['android:showWhenLocked'], undefined);
+    assert.equal(activity.$['android:turnScreenOn'], undefined);
 
     // 1 MAIN/LAUNCHER + 5 camera intents + 1 obtura:// VIEW = 7 unique filters (not duplicated on 2nd run)
     assert.equal(activity['intent-filter'].length, 7);
@@ -398,6 +399,9 @@ class MainActivity : ReactActivity() {
     assert.match(patchedOnce, /override fun onKeyDown\(keyCode: Int, event: KeyEvent\?\): Boolean/);
     assert.match(patchedOnce, /ObturaSystemModule\.dispatchHardwareKeyEvent\(keyCode, event\?\.repeatCount \?: 0\)/);
     assert.match(patchedOnce, /ObturaSystemModule\.notifyNewIntent\(intent\)/);
+    assert.match(patchedOnce, /ObturaScreenOrientation\.restore\(this\)/);
+    assert.match(patchedOnce, /applyObturaLockScreen\(intent\)/);
+    assert.match(patchedOnce, /setShowWhenLocked\(secureCamera\)/);
   });
 });
 
@@ -442,5 +446,62 @@ describe('ObturaTailscaleSyncWorker Rust Companion contract', () => {
     assert.match(workerSrc, /parsed\.optJSONArray\("existing"\)/);
     assert.match(workerSrc, /confirmUploadPersisted\(response\.body,\s*sha256\)/);
     assert.match(workerSrc, /HTTP_OK[\s\S]*HTTP_CREATED/);
+  });
+});
+
+describe('Universal Android hardware haptics & sensor feedback profile', () => {
+  test('exposes hardware feedback profile and supports all mechanical camera haptic styles', () => {
+    const profile = getHardwareFeedbackProfile();
+    assert.equal(typeof profile.hasVibrator, 'boolean');
+    assert.equal(typeof profile.hasAmplitudeControl, 'boolean');
+    assert.equal(typeof profile.supportsPrimitives, 'boolean');
+    assert.ok(Array.isArray(profile.supportedPrimitives));
+    assert.ok(
+      ['lra_primitives', 'amplitude_waveform', 'predefined', 'basic', 'none'].includes(
+        profile.hapticTier,
+      ),
+    );
+    assert.equal(typeof profile.hasRotationSensor, 'boolean');
+    assert.equal(typeof profile.hasAmbientLightSensor, 'boolean');
+    assert.ok(profile.deviceModel.length > 0);
+
+    const styles = [
+      'tick',
+      'detent',
+      'shutter',
+      'lock',
+      'dial_tick',
+      'dial_major',
+      'dial_limit',
+      'shutter_half',
+      'shutter_release',
+      'lens_bayonet',
+      'recipe_detent',
+      'level_lock',
+      'save_confirm',
+      'error_bump',
+    ] as const;
+
+    for (const style of styles) {
+      assert.equal(triggerMechanicalHaptic(style), true, `Haptic style ${style} should succeed`);
+    }
+  });
+
+  test('ObturaHaptics.kt implements 3-tier universal Android fallback without hardcoding one device', () => {
+    const currentDir = path.dirname(fileURLToPath(import.meta.url));
+    const hapticsPath = path.resolve(
+      currentDir,
+      '../android/src/main/java/expo/modules/obturasystem/ObturaHaptics.kt',
+    );
+    const src = fs.readFileSync(hapticsPath, 'utf8');
+
+    assert.match(src, /VibrationEffect\.startComposition\(\)/);
+    assert.match(src, /USAGE_HARDWARE_FEEDBACK/);
+    assert.match(src, /PRIMITIVE_LOW_TICK/);
+    assert.match(src, /PRIMITIVE_THUD/);
+    assert.match(src, /hasAmplitudeControl\(\)/);
+    assert.match(src, /EFFECT_HEAVY_CLICK/);
+    assert.match(src, /Sensor\.TYPE_LIGHT/);
+    assert.match(src, /inspectHardwareProfile/);
   });
 });

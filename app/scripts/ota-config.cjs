@@ -25,7 +25,7 @@ function runtimeVersion() {
     add(file);
   }
   include('plugins');
-  for (const module of ['obtura-camera', 'obtura-system']) {
+  for (const module of readdirSync(join(root, 'modules')).sort()) {
     const path = `modules/${module}`;
     add(`${path}/expo-module.config.json`);
     include(`${path}/android`);

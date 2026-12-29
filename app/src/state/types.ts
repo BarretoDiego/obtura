@@ -103,9 +103,11 @@ export interface CapturedPhoto {
 
   // Block 5: Integrity, IPTC & Sync
   sha256: string;
+  originalFileUri?: string;
   localFileUri?: string;
   localRawUri?: string;
   localSecondaryUri?: string;
+  editedAtIso?: string;
   jpegSizeBytes: number;
   rawDngSizeBytes: number | null;
   dualSizeBytes: number | null;

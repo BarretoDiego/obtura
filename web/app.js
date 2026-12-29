@@ -24,6 +24,9 @@
     depthExampleCaptureId: null,
     depthRequest: null,
     bokehUrl: null,
+    analysisByCapture: new Map(),
+    analysisLoadingId: null,
+    analysisError: null,
   };
 
   function defaultAdjustments() {
@@ -426,6 +429,8 @@
     const xmpBtn = $('downloadXmpBtn');
     xmpBtn.href = `/v1/captures/${encodeURIComponent(cap.id)}/xmp`;
     xmpBtn.setAttribute('download', `${cap.id}.xmp`);
+
+    renderAnalysisPanel(cap);
   }
 
   function renderKv(containerId, pairs) {
@@ -648,6 +653,198 @@
         $('exampleBokehBtn').disabled = false;
       }
     }
+  }
+
+  /* Instant Photographic Analysis */
+  function clampValue(value, min, max) {
+    return Math.max(min, Math.min(max, value));
+  }
+
+  function castLabel(cast) {
+    const labels = {
+      neutral: 'Neutro',
+      warm: 'Quente',
+      cool: 'Frio',
+      green: 'Verde',
+      magenta: 'Magenta',
+    };
+    return labels[cast] || '—';
+  }
+
+  function formatSuggestedAdjustments(adj) {
+    if (!adj) return 'Sem ajustes sugeridos.';
+    const parts = [];
+    const ev = Number(adj.exposureEv || 0);
+    parts.push(`EV ${ev > 0 ? '+' : ''}${ev.toFixed(1)}`);
+    const fields = [
+      ['highlights', 'Altas', true],
+      ['shadows', 'Sombras', true],
+      ['contrast', 'Contraste', true],
+      ['tempShift', 'Temp', true],
+      ['tintShift', 'Tint', true],
+      ['saturation', 'Sat', true],
+      ['clarity', 'Claridade', true],
+      ['grainAmount', 'Grão', false],
+      ['halation', 'Halation', false],
+      ['vignette', 'Vinheta', true],
+    ];
+    fields.forEach(([key, label, signed]) => {
+      const value = Number(adj[key] || 0);
+      if (!value) return;
+      parts.push(`${label} ${signed && value > 0 ? '+' : ''}${Math.round(value)}`);
+    });
+    if (parts.length === 1 && ev === 0) {
+      return 'Sem ajustes corretivos — a imagem já está equilibrada.';
+    }
+    return parts.join(' · ');
+  }
+
+  function suggestedToEngineAdjustments(adj) {
+    const pct = (value) => clampValue(Number(value || 0) / 100, -1, 1);
+    return {
+      exposureEv: clampValue(Number(adj.exposureEv || 0), -2.5, 2.5),
+      highlights: pct(adj.highlights),
+      shadows: pct(adj.shadows),
+      contrast: clampValue(pct(adj.contrast), -0.95, 1.5),
+      tempShift: pct(adj.tempShift),
+      tintShift: pct(adj.tintShift),
+      saturation: pct(adj.saturation),
+      clarity: clampValue(pct(adj.clarity), -0.8, 1),
+      grainAmount: clampValue(Number(adj.grainAmount || 0) / 100, 0, 1),
+      halation: clampValue(Number(adj.halation || 0) / 100, 0, 1),
+      vignette: pct(adj.vignette),
+    };
+  }
+
+  function buildAnalysisHtml(report) {
+    const s = report.imageStats || {};
+    const score = Number(report.score || 0);
+    const scoreClass = score >= 85 ? 'score-high' : score >= 65 ? 'score-mid' : 'score-low';
+    const statItems = [
+      ['Luma média', `${Number(s.meanLuma || 0).toFixed(0)}/255`],
+      ['Altas luzes', `${Number(s.highlightClippingPct || 0).toFixed(1)}%`],
+      ['Sombras', `${Number(s.shadowCrushingPct || 0).toFixed(1)}%`],
+      ['Contraste', `${Number(s.contrast || 0).toFixed(0)}/100`],
+      ['Saturação', `${Number(s.saturation || 0).toFixed(0)}/100`],
+      ['Nitidez', `${Number(s.sharpness || 0).toFixed(0)}`],
+      ['Ruído', `${Number(s.noise || 0).toFixed(1)}`],
+      ['Balanço', castLabel(s.colorCast)],
+    ];
+    const renderList = (items) =>
+      (items || []).map((item) => `<li>${escapeHtml(item)}</li>`).join('');
+    return `
+      <div class="analysis-summary">
+        <div class="analysis-score ${scoreClass} tabular">${score}<span>/100</span></div>
+        <div class="analysis-verdict">${escapeHtml(report.verdict || '')}</div>
+      </div>
+      <div class="analysis-stats-grid">
+        ${statItems
+          .map(
+            ([label, value]) =>
+              `<div class="analysis-stat"><div class="analysis-stat-k">${escapeHtml(label)}</div><div class="analysis-stat-v tabular">${escapeHtml(value)}</div></div>`
+          )
+          .join('')}
+      </div>
+      <div class="analysis-section">
+        <div class="analysis-section-title">Pontos fortes</div>
+        <ul class="analysis-list analysis-list-good">${renderList(report.strengths)}</ul>
+      </div>
+      <div class="analysis-section">
+        <div class="analysis-section-title">Melhorias</div>
+        <ul class="analysis-list analysis-list-improve">${renderList(report.improvements)}</ul>
+      </div>
+      <div class="analysis-section">
+        <div class="analysis-section-title">Dicas rápidas</div>
+        <ul class="analysis-list">${renderList(report.quickTips)}</ul>
+      </div>
+      <div class="analysis-section">
+        <div class="analysis-section-title">Ajustes sugeridos</div>
+        <div class="analysis-adjustments tabular">${escapeHtml(formatSuggestedAdjustments(report.suggestedAdjustments))}</div>
+        <button class="btn btn-secondary btn-full mt-8" type="button" data-apply-analysis="1">Carregar ajustes sugeridos no editor</button>
+      </div>
+    `;
+  }
+
+  function renderAnalysisPanel(cap) {
+    const btn = $('analyzeBtn');
+    const status = $('analysisStatus');
+    const errorEl = $('analysisError');
+    const metaEl = $('analysisMeta');
+    const resultEl = $('analysisResult');
+    if (!btn || !cap) return;
+
+    const loading = state.analysisLoadingId === cap.id;
+    btn.disabled = loading;
+    btn.setAttribute('aria-busy', loading ? 'true' : 'false');
+    btn.textContent = loading ? 'Analisando…' : 'Analisar foto';
+
+    const error =
+      state.analysisError && state.analysisError.captureId === cap.id
+        ? state.analysisError.message
+        : null;
+    if (error) {
+      errorEl.textContent = error;
+      errorEl.classList.remove('hidden');
+    } else {
+      errorEl.textContent = '';
+      errorEl.classList.add('hidden');
+    }
+
+    const report = state.analysisByCapture.get(cap.id);
+    if (loading) {
+      status.textContent = 'Medindo histograma, nitidez e balanço de cor…';
+    } else if (report) {
+      status.textContent = `Análise concluída em ${Number(report.elapsedMs || 0).toFixed(1)} ms.`;
+    } else {
+      status.textContent = '';
+    }
+
+    if (!report) {
+      metaEl.textContent = 'Rust · — ms';
+      resultEl.classList.add('hidden');
+      resultEl.innerHTML = '';
+      return;
+    }
+    metaEl.textContent = `Rust · ${Number(report.elapsedMs || 0).toFixed(1)} ms`;
+    resultEl.innerHTML = buildAnalysisHtml(report);
+    resultEl.classList.remove('hidden');
+  }
+
+  async function runCaptureAnalysis() {
+    const cap = state.captures.find((c) => c.id === state.selectedId);
+    if (!cap || state.analysisLoadingId) return;
+    const id = cap.id;
+    state.analysisLoadingId = id;
+    state.analysisError = null;
+    renderAnalysisPanel(cap);
+    try {
+      const report = await apiFetch(`/v1/captures/${encodeURIComponent(id)}/analyze`, {
+        method: 'POST',
+        body: '{}',
+      });
+      state.analysisByCapture.set(id, report);
+    } catch (err) {
+      state.analysisError = {
+        captureId: id,
+        message: `Não foi possível analisar a foto: ${err.message}`,
+      };
+    } finally {
+      if (state.analysisLoadingId === id) {
+        state.analysisLoadingId = null;
+      }
+      if (state.selectedId === id) {
+        const current = state.captures.find((c) => c.id === id);
+        if (current) renderAnalysisPanel(current);
+      }
+    }
+  }
+
+  function applySuggestedAdjustments(report) {
+    if (!report || !report.suggestedAdjustments) return;
+    const engineAdj = suggestedToEngineAdjustments(report.suggestedAdjustments);
+    applyAdjustmentsToUI({ ...state.adjustments, ...engineAdj });
+    showToast('Ajustes sugeridos carregados no editor RAW');
+    runRawDevelop();
   }
 
   async function saveCustomRecipe() {
@@ -993,6 +1190,14 @@
       $('depthRadiusValue').value = `${$('depthRadius').value} px`;
       clearBokeh();
       renderInspector();
+    });
+    $('analyzeBtn').addEventListener('click', runCaptureAnalysis);
+    $('analysisResult').addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-apply-analysis]');
+      if (!btn) return;
+      const cap = state.captures.find((c) => c.id === state.selectedId);
+      const report = cap ? state.analysisByCapture.get(cap.id) : null;
+      if (report) applySuggestedAdjustments(report);
     });
     $('saveRecipeBtn').addEventListener('click', saveCustomRecipe);
     $('resetAdjustBtn').addEventListener('click', () => {

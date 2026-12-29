@@ -4,6 +4,8 @@ import type {
   CaptureResultItem,
   LiveTelemetry,
   ManualCameraSettings,
+  RenderPhotoMode,
+  RenderedPhotoResult,
   TapFocusResult,
   TelemetryUnsubscribe,
 } from './types.ts';
@@ -33,6 +35,16 @@ interface NativeObturaCameraModule {
   capturePhoto(): Promise<CaptureResultItem[]>;
   startTelemetry(): Promise<boolean>;
   stopTelemetry(): Promise<boolean>;
+  renderEditedPhoto?: (
+    sourceUri: string,
+    adjustmentsJson: string,
+    mode: RenderPhotoMode,
+    saveToGallery: boolean,
+  ) => Promise<RenderedPhotoResult>;
+  publishPhotoToGallery?: (
+    sourceUri: string,
+    displayName: string | null,
+  ) => Promise<string | null>;
   addListener?: (eventName: string, listener: (payload: LiveTelemetry) => void) => NativeSubscription;
 }
 
@@ -175,4 +187,36 @@ export function startTelemetryStream(
   return () => {
     clearInterval(timer);
   };
+}
+
+/**
+ * Renders a photo natively in C++20 (`raw_processor.cpp`) on Android with all 27 RAW/Film
+ * adjustments and returns the rendered JPEG URI + real 64-bin RGB/Luma histograms.
+ * Returns `null` on Web/simulator where instant CSS/Canvas preview is used instead.
+ */
+export async function renderEditedPhoto(
+  sourceUri: string,
+  adjustmentsJson: string,
+  mode: RenderPhotoMode = 'preview',
+  saveToGallery: boolean = false,
+): Promise<RenderedPhotoResult | null> {
+  const nativeMod = loadNativeObturaCamera();
+  if (nativeMod && typeof nativeMod.renderEditedPhoto === 'function') {
+    return nativeMod.renderEditedPhoto(sourceUri, adjustmentsJson, mode, saveToGallery);
+  }
+  return null;
+}
+
+/**
+ * Publishes an existing local JPEG photo into the Android MediaStore Gallery (`DCIM/Obtura`).
+ */
+export async function publishPhotoToGallery(
+  sourceUri: string,
+  displayName?: string | null,
+): Promise<string | null> {
+  const nativeMod = loadNativeObturaCamera();
+  if (nativeMod && typeof nativeMod.publishPhotoToGallery === 'function') {
+    return nativeMod.publishPhotoToGallery(sourceUri, displayName ?? null);
+  }
+  return null;
 }

@@ -9,17 +9,20 @@ import {
 } from '../camera/presets';
 import type { ActiveDial } from '../state/types';
 import { COLORS, RADIUS, TABULAR_NUMS } from '../theme/tokens';
+import { MachinedChassisBackdrop, VernierBarrelShading } from './TactileMaterials';
 
 interface DialStop {
   label: string;
   value: number;
+  major?: boolean;
 }
 
+const MAJOR_ISO = new Set([100, 400, 800, 1600, 3200]);
 const ISO_STOPS: DialStop[] = [50, 80, 100, 160, 200, 320, 400, 640, 800, 1250, 1600, 2500, 3200].map(
-  (v) => ({ label: String(v), value: v }),
+  (v) => ({ label: String(v), value: v, major: MAJOR_ISO.has(v) }),
 );
 
-const SHUTTER_STOPS: DialStop[] = [
+const SHUTTER_VALUES = [
   1 / 4000,
   1 / 2000,
   1 / 1000,
@@ -35,31 +38,38 @@ const SHUTTER_STOPS: DialStop[] = [
   1,
   2,
   4,
-].map((v) => ({ label: formatShutterSpeed(v), value: v }));
+];
+const SHUTTER_STOPS: DialStop[] = SHUTTER_VALUES.map((v, idx) => ({
+  label: formatShutterSpeed(v),
+  value: v,
+  major: idx === 2 || idx === 4 || idx === 6 || idx === 9 || idx === 12,
+}));
 
 const EV_STOPS: DialStop[] = [
   -3.0, -2.3, -2.0, -1.7, -1.3, -1.0, -0.7, -0.3, 0.0, 0.3, 0.7, 1.0, 1.3, 1.7, 2.0, 2.3, 3.0,
 ].map((v) => ({
   label: v > 0 ? `+${v.toFixed(1)}` : v.toFixed(1),
   value: v,
+  major: Math.abs(v - Math.round(v)) < 0.01,
 }));
 
 const FOCUS_STOPS: DialStop[] = [
   { label: '0.2m', value: 0.2 },
   { label: '0.4m', value: 0.4 },
   { label: '0.8m', value: 0.8 },
-  { label: '1.2m', value: 1.2 },
+  { label: '1.2m', value: 1.2, major: true },
   { label: '1.8m', value: 1.8 },
-  { label: '2.5m', value: 2.5 },
+  { label: '2.5m', value: 2.5, major: true },
   { label: '3.5m', value: 3.5 },
-  { label: '5.0m', value: 5.0 },
+  { label: '5.0m', value: 5.0, major: true },
   { label: '10m', value: 10.0 },
-  { label: '∞', value: 30.0 },
+  { label: '∞', value: 30.0, major: true },
 ];
 
+const MAJOR_WB = new Set([3200, 4200, 5400, 6800]);
 const WB_STOPS: DialStop[] = [
   2800, 3200, 3500, 3800, 4200, 4600, 5000, 5400, 5800, 6200, 6800, 7500, 8500,
-].map((v) => ({ label: `${v}K`, value: v }));
+].map((v) => ({ label: `${v}K`, value: v, major: MAJOR_WB.has(v) }));
 
 interface TactileDialProps {
   dial: Exclude<ActiveDial, null>;
@@ -135,6 +145,8 @@ export const TactileDial: React.FC<TactileDialProps> = ({
       accessibilityRole="adjustable"
       accessibilityLabel={`Controle rotativo de ${title.toLowerCase()}`}
     >
+      <MachinedChassisBackdrop variant="anodized" topHighlight />
+
       <View style={styles.headerRow}>
         <View style={styles.titleCluster}>
           <View style={styles.amberNeedleDot} />
@@ -145,7 +157,7 @@ export const TactileDial: React.FC<TactileDialProps> = ({
           {dial === 'focus' && (
             <Pressable
               onPress={() => {
-                triggerMechanicalHaptic('lock');
+                triggerMechanicalHaptic('level_lock');
                 onSelectValue(2.5);
               }}
               accessibilityRole="radio"
@@ -153,14 +165,18 @@ export const TactileDial: React.FC<TactileDialProps> = ({
               accessibilityState={{ selected: isHyperfocalActive }}
               style={[styles.quickBtn, isHyperfocalActive && styles.quickBtnActive]}
             >
-              <Text style={styles.quickBtnText}>HIPERFOCAL 2.5m</Text>
+              <Text
+                style={[styles.quickBtnText, isHyperfocalActive && styles.quickBtnTextActive]}
+              >
+                HIPERFOCAL 2.5m
+              </Text>
             </Pressable>
           )}
 
           {canAuto && (
             <Pressable
               onPress={() => {
-                triggerMechanicalHaptic('detent');
+                triggerMechanicalHaptic('dial_major');
                 onSelectValue(isAuto ? stops[Math.floor(stops.length / 2)].value : 'auto');
               }}
               accessibilityRole="switch"
@@ -175,7 +191,10 @@ export const TactileDial: React.FC<TactileDialProps> = ({
           )}
 
           <Pressable
-            onPress={onClose}
+            onPress={() => {
+              triggerMechanicalHaptic('dial_tick');
+              onClose();
+            }}
             accessibilityRole="button"
             accessibilityLabel={`Fechar controle de ${title.toLowerCase()}`}
             style={styles.closeBtn}
@@ -195,7 +214,7 @@ export const TactileDial: React.FC<TactileDialProps> = ({
         </View>
       )}
 
-      {/* Knurled mechanical ruler rail */}
+      {/* Recessed cylindrical vernier drum */}
       <View style={styles.rulerTrack} accessibilityRole="radiogroup">
         <View style={styles.centerNeedle} pointerEvents="none" />
         <ScrollView
@@ -205,11 +224,14 @@ export const TactileDial: React.FC<TactileDialProps> = ({
         >
           {stops.map((stop, idx) => {
             const active = isSelectedStop(stop.value);
+            const isEdge = idx === 0 || idx === stops.length - 1;
             return (
               <Pressable
                 key={`${dial}-${idx}`}
                 onPress={() => {
-                  triggerMechanicalHaptic('tick');
+                  triggerMechanicalHaptic(
+                    isEdge ? 'dial_limit' : stop.major ? 'dial_major' : 'dial_tick',
+                  );
                   onSelectValue(stop.value);
                 }}
                 accessibilityRole="radio"
@@ -219,16 +241,29 @@ export const TactileDial: React.FC<TactileDialProps> = ({
               >
                 <View style={styles.tickMarksRow}>
                   <View style={styles.minorTick} />
-                  <View style={[styles.majorTick, active && styles.majorTickActive]} />
+                  <View
+                    style={[
+                      styles.majorTick,
+                      stop.major && styles.majorTickProminent,
+                      active && styles.majorTickActive,
+                    ]}
+                  />
                   <View style={styles.minorTick} />
                 </View>
-                <Text style={[styles.stopLabel, active && styles.stopLabelActive]}>
+                <Text
+                  style={[
+                    styles.stopLabel,
+                    stop.major && styles.stopLabelMajor,
+                    active && styles.stopLabelActive,
+                  ]}
+                >
                   {stop.label}
                 </Text>
               </Pressable>
             );
           })}
         </ScrollView>
+        <VernierBarrelShading />
       </View>
     </View>
   );
@@ -236,19 +271,23 @@ export const TactileDial: React.FC<TactileDialProps> = ({
 
 const styles = StyleSheet.create({
   housing: {
-    backgroundColor: 'rgba(13, 15, 20, 0.94)',
+    backgroundColor: '#101319',
     borderRadius: RADIUS.md,
     borderWidth: 1,
     borderColor: COLORS.borderBrass,
     paddingHorizontal: 10,
-    paddingVertical: 8,
+    paddingVertical: 9,
     marginBottom: 8,
+    overflow: 'hidden',
+    position: 'relative',
   },
   headerRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginBottom: 6,
+    marginBottom: 7,
   },
   titleCluster: {
     flexDirection: 'row',
@@ -264,8 +303,8 @@ const styles = StyleSheet.create({
   title: {
     color: COLORS.textSecondary,
     fontSize: 10,
-    fontWeight: '700',
-    letterSpacing: 1.1,
+    fontWeight: '800',
+    letterSpacing: 1.2,
   },
   headerActions: {
     flexDirection: 'row',
@@ -289,6 +328,9 @@ const styles = StyleSheet.create({
     fontWeight: '800',
     letterSpacing: 0.6,
     ...TABULAR_NUMS,
+  },
+  quickBtnTextActive: {
+    color: COLORS.textInverse,
   },
   autoBtn: {
     paddingHorizontal: 8,
@@ -316,6 +358,8 @@ const styles = StyleSheet.create({
     height: 22,
     borderRadius: 11,
     backgroundColor: COLORS.machined,
+    borderWidth: 1,
+    borderColor: COLORS.borderSubtle,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -330,9 +374,11 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     backgroundColor: 'rgba(245, 166, 35, 0.08)',
     borderRadius: 6,
+    borderWidth: 1,
+    borderColor: 'rgba(245, 166, 35, 0.18)',
     paddingHorizontal: 8,
     paddingVertical: 4,
-    marginBottom: 6,
+    marginBottom: 7,
   },
   dofLabel: {
     color: COLORS.textSecondary,
@@ -352,10 +398,11 @@ const styles = StyleSheet.create({
   },
   rulerTrack: {
     position: 'relative',
-    backgroundColor: '#0A0B0E',
-    borderRadius: 8,
+    backgroundColor: '#07080B',
+    borderRadius: 9,
     borderWidth: 1,
-    borderColor: COLORS.borderSubtle,
+    borderColor: 'rgba(255,255,255,0.1)',
+    borderTopColor: 'rgba(0,0,0,0.85)',
     overflow: 'hidden',
   },
   centerNeedle: {
@@ -363,12 +410,12 @@ const styles = StyleSheet.create({
     top: 0,
     left: '50%',
     width: 2,
-    height: 10,
+    height: 11,
     backgroundColor: COLORS.amber,
-    zIndex: 3,
+    zIndex: 5,
   },
   rulerContent: {
-    paddingHorizontal: 8,
+    paddingHorizontal: 14,
     paddingVertical: 6,
     gap: 4,
   },
@@ -382,8 +429,8 @@ const styles = StyleSheet.create({
     borderColor: 'transparent',
   },
   tickStopActive: {
-    backgroundColor: COLORS.amberSoft,
-    borderColor: COLORS.amber,
+    backgroundColor: 'rgba(245, 166, 35, 0.16)',
+    borderColor: COLORS.borderBrass,
   },
   tickMarksRow: {
     flexDirection: 'row',
@@ -398,18 +445,27 @@ const styles = StyleSheet.create({
   },
   majorTick: {
     width: 1.5,
-    height: 11,
-    backgroundColor: 'rgba(255,255,255,0.45)',
+    height: 10,
+    backgroundColor: 'rgba(255,255,255,0.42)',
+  },
+  majorTickProminent: {
+    width: 1.8,
+    height: 13,
+    backgroundColor: 'rgba(255,255,255,0.72)',
   },
   majorTickActive: {
     backgroundColor: COLORS.amber,
-    height: 14,
+    height: 15,
   },
   stopLabel: {
     color: COLORS.textSecondary,
     fontSize: 11,
     fontWeight: '600',
     ...TABULAR_NUMS,
+  },
+  stopLabelMajor: {
+    color: COLORS.textPrimary,
+    fontWeight: '700',
   },
   stopLabelActive: {
     color: COLORS.amber,

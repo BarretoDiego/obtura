@@ -24,6 +24,18 @@ clang++ -std=c++20 -O3 -Wall -Wextra -Werror -fPIC "$linking" \
   -I "$java_home/include" -I "$java_home/include/$jni_platform" \
   "$cpp_dir/frame_telemetry.cpp" "$cpp_dir/frame_telemetry_jni.cpp" -o "$scratch/$library"
 
+# Numeric parity between the optimized NEON path and the forced scalar reference.
+clang++ -std=c++20 -O3 -Wall -Wextra -Werror -I "$cpp_dir" \
+  "$cpp_dir/frame_telemetry.cpp" "$cpp_dir/tests/KernelParity.cpp" \
+  -o "$scratch/kernel_parity_optimized"
+clang++ -std=c++20 -O3 -Wall -Wextra -Werror -DOBTURA_TELEMETRY_FORCE_SCALAR -I "$cpp_dir" \
+  "$cpp_dir/frame_telemetry.cpp" "$cpp_dir/tests/KernelParity.cpp" \
+  -o "$scratch/kernel_parity_scalar"
+"$scratch/kernel_parity_optimized" >"$scratch/parity_optimized.txt"
+"$scratch/kernel_parity_scalar" >"$scratch/parity_scalar.txt"
+diff -u "$scratch/parity_scalar.txt" "$scratch/parity_optimized.txt"
+echo "Paridade numérica exata entre otimizado e escalar em $(wc -l <"$scratch/parity_optimized.txt" | tr -d ' ') casos."
+
 # Only the Android wrappers are stubbed. Both accumulation routines use the shipping code.
 cat >"$scratch/Graphics.kt" <<'EOF'
 package android.graphics

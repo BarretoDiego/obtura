@@ -8,6 +8,7 @@ export type RecipeCategory =
   | 'bw'
   | 'portrait'
   | 'landscape'
+  | 'texture'
   | 'custom';
 
 export type RecipeSlot = 'U1' | 'U2' | 'U3' | 'C1' | 'C2' | 'C3';

@@ -63,7 +63,15 @@ fun main() {
 
   val interleaved = interleavedFixture()
   val planar = fixture(320, 240, 1, 1, 1)
-  val fixtures = listOf(planar, interleaved, fixture(321, 241, 2, 1, 2), fixture(1, 1, 1, 1, 1))
+  val fixtures = listOf(
+    planar,
+    interleaved,
+    fixture(321, 241, 2, 1, 2),
+    fixture(1, 1, 1, 1, 1),
+    fixture(33, 17, 1, 1, 1),
+    fixture(127, 95, 1, 1, 1),
+    fixture(64, 66, 1, 2, 2),
+  )
   for (image in fixtures) {
     jvm(image)
     check(native(image)) { "JNI rejected ${image.width} × ${image.height}" }
@@ -78,7 +86,7 @@ fun main() {
   check(!native(truncated))
   jvm(truncated)
   check(jvmStats[256] == 16L)
-  println("Paridade exata em 4 layouts e fallback confirmado para plano truncado.")
+  println("Paridade exata em ${fixtures.size} layouts e fallback confirmado para plano truncado.")
 
   repeat(2_000) {
     jvm(interleaved)

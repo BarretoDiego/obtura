@@ -149,9 +149,9 @@ pub struct DngMetadata {
     pub sha256: String,
 }
 
-/// Returns the 11 classic camera & film stock recipes shared with the Obtura mobile app.
+/// Returns the original Darkroom presets and the shared collection of new film looks.
 pub fn builtin_recipes() -> Vec<FilmRecipe> {
-    vec![
+    let mut recipes = vec![
         FilmRecipe {
             id: "ricoh_positive_film".into(),
             name: "Ricoh GR Positive Film".into(),
@@ -453,7 +453,40 @@ pub fn builtin_recipes() -> Vec<FilmRecipe> {
             swatches: vec!["#121418".into(), "#52525B".into(), "#A1A1AA".into(), "#F4F5F7".into()],
             adjustments: RawAdjustments::default(),
         },
-    ]
+    ];
+    recipes.extend(expanded_recipes());
+    recipes
+}
+
+fn expanded_recipes() -> Vec<FilmRecipe> {
+    let mut recipes: Vec<serde_json::Value> = serde_json::from_str(include_str!(
+        "../../app/src/raw/expanded-recipes.json"
+    ))
+    .expect("bundled Obtura recipe collection");
+
+    for recipe in &mut recipes {
+        let adjustments = recipe["adjustments"].as_object_mut().expect("recipe adjustments");
+        // The app uses percentage sliders. The Rust engine takes values normalized to ±1.
+        for (field, value) in adjustments.iter_mut() {
+            if field == "grainSize" {
+                *value = serde_json::json!(match value.as_str() {
+                    Some("fine") => 0.7,
+                    Some("medium") => 1.1,
+                    Some("coarse") => 1.8,
+                    _ => panic!("unknown grain size in bundled recipe"),
+                });
+            } else if field != "exposureEv" && !field.ends_with("Hue") {
+                if let Some(number) = value.as_f64() {
+                    *value = serde_json::json!(number / 100.0);
+                }
+            }
+        }
+    }
+
+    recipes
+        .into_iter()
+        .map(|recipe| serde_json::from_value(recipe).expect("valid bundled Obtura recipe"))
+        .collect()
 }
 
 #[inline]

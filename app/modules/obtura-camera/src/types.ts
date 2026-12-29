@@ -187,3 +187,23 @@ export interface TapFocusResult {
 }
 
 export type TelemetryUnsubscribe = () => void;
+
+export type RenderPhotoMode = 'preview' | 'save' | 'save_copy';
+
+export interface RenderedPhotoResult {
+  uri: string;
+  filePath: string;
+  galleryUri?: string | null;
+  width: number;
+  height: number;
+  sizeBytes: number;
+  sha256: string;
+  elapsedMs: number;
+  engine: 'cpp' | 'kotlin' | 'web';
+  lumaHistogram: number[];
+  redHistogram: number[];
+  greenHistogram: number[];
+  blueHistogram: number[];
+  clippedHighlightsPct: number;
+  crushedShadowsPct: number;
+}

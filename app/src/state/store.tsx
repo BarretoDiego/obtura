@@ -17,6 +17,8 @@ import {
   computeExposureEvDelta,
   getCameraCapabilities,
   isNativeCamera2Available,
+  publishPhotoToGallery,
+  renderEditedPhoto,
   setTapFocusAndMeter,
   startTelemetryStream,
   type CameraCapabilities,
@@ -26,6 +28,7 @@ import {
   SAO_PAULO_LOCATION,
   addHardwareShutterListener,
   addLaunchIntentListener,
+  completeExternalImageCapture,
   buildEcosystemLinks,
   calculateSunlightSnapshot,
   formatLightCountdownPtBr,
@@ -70,11 +73,14 @@ import {
   FAMOUS_FILM_RECIPES,
   clampRawAdjustments,
   createCustomRecipe,
+  diffAdjustments,
   type FilmRecipe,
   type RawAdjustments,
   type RecipeSlot,
 } from '../raw/index';
 import {
+  CompanionApiError,
+  analyzeCaptureOnCompanion,
   checkCompanionHealth,
   checkSyncHashes,
   fetchCompanionRecipes,
@@ -83,6 +89,7 @@ import {
   resolveImageBase64ForUpload,
   triggerGooglePhotosBridgeRun,
   uploadCaptureToCompanion,
+  type CompanionCaptureAnalysis,
 } from '../sync/companionClient';
 import { generateXmpSidecar, sha256HexString } from '../sync/pairing';
 import {
@@ -112,13 +119,13 @@ const DEFAULT_CAMERA_STATE: ManualCameraSettings = {
   lensId: 'wide',
   dualCamEnabled: false,
   secondaryLensId: 'ultrawide',
-  iso: 400,
-  shutterSpeedSec: 1 / 125,
-  evCompensation: -0.3,
+  iso: 'auto',
+  shutterSpeedSec: 'auto',
+  evCompensation: 0,
   focusDistanceMeters: 'auto',
-  whiteBalanceKelvin: 5200,
+  whiteBalanceKelvin: 'auto',
   whiteBalanceTint: 0,
-  captureFormat: Platform.OS === 'android' ? 'jpeg' : 'raw+jpeg',
+  captureFormat: 'jpeg',
   resolutionMode: 'standard',
   bracketingMode: 'off',
   oisEnabled: true,
@@ -206,6 +213,7 @@ export interface ObturaContextValue {
   rawStudioAdjustments: RawAdjustments;
   setRawStudioAdjustments: (next: RawAdjustments) => void;
   updateRawAdjustment: <K extends keyof RawAdjustments>(key: K, value: RawAdjustments[K]) => void;
+  applyRawAdjustmentsPatch: (patch: Partial<RawAdjustments>) => void;
   resetRawStudioToRecipe: (recipeId?: string) => void;
   saveCustomRecipe: (input: {
     name: string;
@@ -216,7 +224,19 @@ export interface ObturaContextValue {
   }) => FilmRecipe;
   deleteCustomRecipe: (id: string) => void;
   rawStudioPhotoId: string | null;
+  selectRawStudioPhoto: (photoId: string | null) => void;
   openPhotoInRawStudio: (photoId: string) => void;
+  savePhotoEdits: (
+    photoId: string,
+    adjustments: RawAdjustments,
+    recipeOverride?: FilmRecipe,
+  ) => Promise<CapturedPhoto | null>;
+  savePhotoEditsAsCopy: (
+    photoId: string,
+    adjustments: RawAdjustments,
+    recipeOverride?: FilmRecipe,
+  ) => Promise<CapturedPhoto | null>;
+  revertPhotoToOriginal: (photoId: string) => Promise<boolean>;
 
   // Captures / Roll
   captures: CapturedPhoto[];
@@ -255,9 +275,14 @@ export interface ObturaContextValue {
     serverName: string;
   }) => Promise<boolean>;
   disconnectCompanion: () => void;
-  pingCompanion: (overrideUrl?: string, overrideToken?: string | null) => Promise<boolean>;
+  pingCompanion: (
+    overrideUrl?: string,
+    overrideToken?: string | null,
+    silent?: boolean,
+  ) => Promise<boolean>;
   syncQueuedCapturesNow: () => Promise<number>;
   runGooglePhotosBridge: () => Promise<void>;
+  analyzePhotoOnCompanion: (photoId: string) => Promise<CompanionCaptureAnalysis>;
   defaultCameraStatus: DefaultCameraStatus;
   toggleDefaultCameraSettings: () => void;
   hardwareShutterMode: HardwareShutterMode;
@@ -436,8 +461,9 @@ const LoadedObturaProvider: React.FC<{
     () => persisted?.activeRecipeId ?? 'ricoh-gr-positive',
   );
   const [rawStudioAdjustments, setRawStudioAdjustments] = useState<RawAdjustments>(() => {
+    const allInit = [...FAMOUS_FILM_RECIPES, ...(persisted?.customRecipes ?? [])];
     const initial =
-      FAMOUS_FILM_RECIPES.find((r) => r.id === (persisted?.activeRecipeId ?? 'ricoh-gr-positive')) ??
+      allInit.find((r) => r.id === (persisted?.activeRecipeId ?? 'ricoh-gr-positive')) ??
       FAMOUS_FILM_RECIPES[0];
     return { ...initial.adjustments };
   });
@@ -710,8 +736,8 @@ const LoadedObturaProvider: React.FC<{
 
     const hist = makeDynamicHistogram(
       rawTelemetry.lumaHistogram,
-      clampedDelta + activeRecipe.adjustments.exposureEv * 0.5,
-      activeRecipe.adjustments.monochrome,
+      clampedDelta + rawStudioAdjustments.exposureEv * 0.5,
+      rawStudioAdjustments.monochrome,
     );
 
     const focusMeters =
@@ -752,7 +778,7 @@ const LoadedObturaProvider: React.FC<{
       dofNearMeters: hf.nearMeters,
       dofFarMeters: hf.farMeters ?? 'infinity',
     };
-  }, [activeSceneId, cameraSettings, rawTelemetry, activeRecipe]);
+  }, [activeSceneId, cameraSettings, rawTelemetry, rawStudioAdjustments]);
 
   const coachTips = useMemo<CoachTip[]>(() => {
     const coachTel: CoachLiveTelemetry = {
@@ -785,27 +811,28 @@ const LoadedObturaProvider: React.FC<{
       if (!found) return;
       setActiveRecipeId(found.id);
       setRawStudioAdjustments({ ...found.adjustments });
-      updateCameraSettings({
-        lutId: found.id,
-        ...(found.cameraOverrides?.evCompensation !== undefined
-          ? { evCompensation: found.cameraOverrides.evCompensation }
-          : {}),
-        ...(found.cameraOverrides?.whiteBalanceKelvin !== undefined
-          ? { whiteBalanceKelvin: found.cameraOverrides.whiteBalanceKelvin }
-          : {}),
-        ...(found.cameraOverrides?.aspectRatio !== undefined
-          ? { aspectRatio: found.cameraOverrides.aspectRatio }
-          : {}),
-      });
-      triggerMechanicalHaptic('tick');
+      // Only push camera hardware overrides when selecting a recipe from the live viewfinder,
+      // and ALWAYS reset previous recipe WB/EV overrides back to auto/0 so switching out of
+      // e.g. CineStill 800T (3400K) never leaves the sensor permanently stuck in tungsten WB!
+      if (activeTab === 'camera') {
+        updateCameraSettings({
+          lutId: found.id,
+          evCompensation: found.cameraOverrides?.evCompensation ?? 0,
+          whiteBalanceKelvin: found.cameraOverrides?.whiteBalanceKelvin ?? 'auto',
+          ...(found.cameraOverrides?.aspectRatio !== undefined
+            ? { aspectRatio: found.cameraOverrides.aspectRatio }
+            : {}),
+        });
+      }
+      triggerMechanicalHaptic('recipe_detent');
     },
-    [allRecipes, updateCameraSettings],
+    [allRecipes, activeTab, updateCameraSettings],
   );
 
   const applyShootingMode = useCallback(
     (mode: ShootingMode) => {
       setShootingMode(mode);
-      triggerMechanicalHaptic('detent');
+      triggerMechanicalHaptic('dial_major');
       if (mode === 'pro') {
         updateCameraSettings({
           dualCamEnabled: false,
@@ -885,7 +912,7 @@ const LoadedObturaProvider: React.FC<{
 
   const handleTapFocus = useCallback((x: number, y: number, lockAe = false) => {
     setTapFocusPoint({ x, y, locked: lockAe });
-    triggerMechanicalHaptic(lockAe ? 'lock' : 'tick');
+    triggerMechanicalHaptic(lockAe ? 'level_lock' : 'shutter_half');
     void setTapFocusAndMeter(x, y, lockAe).catch(() => {});
   }, []);
 
@@ -895,16 +922,19 @@ const LoadedObturaProvider: React.FC<{
       photo: CapturedPhoto,
       serverUrl: string,
       bearerToken: string | null,
-    ): Promise<boolean> => {
+      forceUpload = false,
+    ): Promise<{ ok: boolean; captureId?: string }> => {
       const demoAllowed = isDemoOrSimulatorRuntime();
       // 1. Check /v1/sync/check first to confirm if SHA-256 already exists on server
-      try {
-        const check = await checkSyncHashes(serverUrl, bearerToken, [photo.sha256]);
-        if (check.existing.includes(photo.sha256)) {
-          return true;
+      if (!forceUpload) {
+        try {
+          const check = await checkSyncHashes(serverUrl, bearerToken, [photo.sha256]);
+          if (check.existing.includes(photo.sha256)) {
+            return { ok: true };
+          }
+        } catch {
+          // Proceed to upload attempt; upload will fail cleanly if server is unreachable
         }
-      } catch {
-        // Proceed to upload attempt; upload will fail cleanly if server is unreachable
       }
 
       // 2. Resolve real imageBase64 bytes + contentType
@@ -917,13 +947,13 @@ const LoadedObturaProvider: React.FC<{
         encoded = !demoAllowed && photo.localFileUri
           ? { imageBase64: await readBase64(photo.localFileUri), imageContentType: 'image/jpeg' as const }
           : await resolveImageBase64ForUpload(assetUri, demoAllowed);
-        if (!demoAllowed && photo.localRawUri) rawBase64 = await readBase64(photo.localRawUri);
-        if (!demoAllowed && photo.localSecondaryUri) secondaryBase64 = await readBase64(photo.localSecondaryUri);
+        if (!demoAllowed && syncPrefs.autoSyncRawDng && photo.localRawUri) rawBase64 = await readBase64(photo.localRawUri);
+        if (!demoAllowed && syncPrefs.autoSyncDualCam && photo.localSecondaryUri) secondaryBase64 = await readBase64(photo.localSecondaryUri);
       } catch {
-        return false;
+        return { ok: false };
       }
       if (!encoded) {
-        return false;
+        return { ok: false };
       }
 
       const critique = evaluateShotCritique({
@@ -955,7 +985,7 @@ const LoadedObturaProvider: React.FC<{
         whiteBalanceKelvin: photo.whiteBalanceKelvin,
         focusDistanceMeters: photo.focusDistanceMeters ?? undefined,
         evCompensation: photo.evCompensation,
-        format: photo.captureFormat === 'raw+jpeg' ? 'raw+jpeg' : 'jpeg',
+        format: rawBase64 || (demoAllowed && photo.captureFormat === 'raw+jpeg') ? 'raw+jpeg' : 'jpeg',
         recipeId: photo.recipeId,
         lutId: photo.recipeId,
         missionId: photo.missionId,
@@ -973,22 +1003,47 @@ const LoadedObturaProvider: React.FC<{
         rawBase64,
         secondaryBase64,
         secondaryContentType: secondaryBase64 ? 'image/jpeg' : undefined,
+        metadata: {
+          cameraMake: photo.cameraMake,
+          cameraModel: photo.cameraModel,
+          lensModel: photo.lensLabel,
+          megapixels: photo.width * photo.height / 1_000_000,
+          bitDepth: rawBase64 ? photo.bitDepth : '8-bit JPEG',
+          colorSpace: photo.colorSpace,
+          oisActive: photo.oisEnabled,
+          hardwareLevel: photo.hardwareLevel,
+          physicalFocalMm: photo.physicalFocalMm,
+          ev100: photo.ev100,
+          latitude: photo.gpsLatitude,
+          longitude: photo.gpsLongitude,
+          altitudeMeters: photo.gpsAltitudeM,
+          city: photo.city,
+          neighborhood: photo.neighborhood,
+          spotId: photo.spotId,
+          spotName: photo.spotName,
+          clippedHighlightsPct: photo.clippedHighlightsPct,
+          crushedShadowsPct: photo.crushedShadowsPct,
+          focusSharpnessScore: Math.round(photo.focusSharpnessScore),
+          keywords: photo.keywords,
+          fieldNotes: photo.fieldNotes,
+        },
       });
 
-      return res.ok;
+      return { ok: res.ok, captureId: res.captureId };
     },
-    [],
+    [syncPrefs.autoSyncRawDng, syncPrefs.autoSyncDualCam],
   );
 
   // Capture photo pipeline — NEVER fakes success when native Camera2 fails!
   const triggerCapture = useCallback(async (): Promise<CapturedPhoto | null> => {
-    triggerMechanicalHaptic('shutter');
+    triggerMechanicalHaptic('shutter_release');
     setShutterFlashing(true);
     setTimeout(() => setShutterFlashing(false), 160);
 
     const demoMode = isDemoOrSimulatorRuntime();
 
     if (!demoMode && !isNativeCamera2Available()) {
+      triggerMechanicalHaptic('error_bump');
       showToast('Câmera nativa indisponível nesta instalação.', 'crimson');
       return null;
     }
@@ -998,6 +1053,7 @@ const LoadedObturaProvider: React.FC<{
       nativeItems = await captureNativePhoto();
     } catch (err) {
       if (!demoMode) {
+        triggerMechanicalHaptic('error_bump');
         const msg = err instanceof Error ? err.message : 'erro desconhecido';
         showToast(`Falha na captura nativa Camera2: ${msg}`, 'crimson');
         return null;
@@ -1055,8 +1111,37 @@ const LoadedObturaProvider: React.FC<{
       beach: 'Praia',
     };
 
+    const originalNativeUri = !demoMode
+      ? primaryNative?.uri ?? primaryNative?.filePath
+      : undefined;
+
+    // On Android native builds, preserve `originalFileUri` untouched (non-destructive negative)
+    // and bake the active recipe/adjustments into `localFileUri` + Android MediaStore Gallery
+    // using the native C++20 RAW renderer so Rolo, Gallery, and Companion show the true look!
+    let renderedCapture: Awaited<ReturnType<typeof renderEditedPhoto>> = null;
+    const captureAdjustments = { ...rawStudioAdjustments };
+    const hasRecipeEdits =
+      diffAdjustments(DEFAULT_RAW_ADJUSTMENTS, captureAdjustments).changedCount > 0;
+    if (!demoMode && originalNativeUri) {
+      if (hasRecipeEdits) {
+        try {
+          renderedCapture = await renderEditedPhoto(
+            originalNativeUri,
+            JSON.stringify({ adjustments: captureAdjustments }),
+            'save',
+            true,
+          );
+        } catch {
+          // Fall back to original sensor JPEG if renderer fails
+        }
+      }
+      if (!renderedCapture) {
+        void publishPhotoToGallery(originalNativeUri, fileName).catch(() => {});
+      }
+    }
+
     const sha = !demoMode
-      ? primaryNative!.sha256
+      ? renderedCapture?.sha256 ?? primaryNative!.sha256
       : primaryNative?.sha256 ??
         sha256HexString(`${id}-${fileName}-${activeRecipe.id}-${telemetry.effectiveIso}`);
 
@@ -1085,8 +1170,9 @@ const LoadedObturaProvider: React.FC<{
           : cameraSettings.lensId === 'tele3x'
             ? 10
             : 12.5,
-      width: primaryNative?.width ?? (cameraSettings.resolutionMode === '50mp' ? 8160 : 4000),
+      width: renderedCapture?.width ?? primaryNative?.width ?? (cameraSettings.resolutionMode === '50mp' ? 8160 : 4000),
       height:
+        renderedCapture?.height ??
         primaryNative?.height ??
         (cameraSettings.aspectRatio === '65:24'
           ? 1476
@@ -1148,21 +1234,22 @@ const LoadedObturaProvider: React.FC<{
       recipeId: activeRecipe.id,
       recipeName: activeRecipe.name,
       recipeShortCode: activeRecipe.shortCode,
-      adjustmentsSnapshot: { ...activeRecipe.adjustments },
+      adjustmentsSnapshot: captureAdjustments,
       dominantPalette: [...activeRecipe.swatches, scene.palette[1]],
       dynamicRangeStops: demoMode ? (cameraSettings.captureFormat === 'raw+jpeg' ? 12.2 : 9.4) : undefined,
-      clippedHighlightsPct: telemetry.highlightClippingPct,
-      crushedShadowsPct: telemetry.shadowCrushingPct,
+      clippedHighlightsPct: renderedCapture?.clippedHighlightsPct ?? telemetry.highlightClippingPct,
+      crushedShadowsPct: renderedCapture?.crushedShadowsPct ?? telemetry.shadowCrushingPct,
       focusSharpnessScore: telemetry.focusSharpnessScore,
-      lumaHistogram: telemetry.lumaHistogram,
-      redHistogram: telemetry.redHistogram,
-      greenHistogram: telemetry.greenHistogram,
-      blueHistogram: telemetry.blueHistogram,
+      lumaHistogram: renderedCapture?.lumaHistogram ?? telemetry.lumaHistogram,
+      redHistogram: renderedCapture?.redHistogram ?? telemetry.redHistogram,
+      greenHistogram: renderedCapture?.greenHistogram ?? telemetry.greenHistogram,
+      blueHistogram: renderedCapture?.blueHistogram ?? telemetry.blueHistogram,
       sha256: sha,
-      localFileUri: !demoMode ? primaryNative?.uri ?? primaryNative?.filePath : undefined,
+      originalFileUri: originalNativeUri,
+      localFileUri: renderedCapture?.uri ?? originalNativeUri,
       localRawUri: demoMode ? undefined : rawNative?.uri,
       localSecondaryUri: demoMode ? undefined : secondaryNative?.uri,
-      jpegSizeBytes: primaryNative?.sizeBytes ?? 4_450_000 + Math.round(Math.random() * 900_000),
+      jpegSizeBytes: renderedCapture?.sizeBytes ?? primaryNative?.sizeBytes ?? 4_450_000 + Math.round(Math.random() * 900_000),
       rawDngSizeBytes: !demoMode ? rawNative?.sizeBytes ?? null :
         cameraSettings.captureFormat === 'raw+jpeg'
           ? cameraSettings.resolutionMode === '50mp'
@@ -1188,15 +1275,24 @@ const LoadedObturaProvider: React.FC<{
       setLockedSessionCaptureIds((prev) => [newPhoto.id, ...prev]);
     }
 
+    if (newPhoto.localFileUri && getLaunchCameraIntent().isThirdPartyCaptureRequest) {
+      try {
+        if (await completeExternalImageCapture(newPhoto.localFileUri)) return newPhoto;
+      } catch {
+        showToast('Foto salva no Obtura. O outro app não recebeu o arquivo.', 'crimson');
+        return newPhoto;
+      }
+    }
+
     // Auto-sync to Companion if connected — ONLY mark synced on HTTP 200/201 or confirmed hash
     if (syncPrefs.connected && syncPrefs.autoSyncEnabled && syncPrefs.serverUrl) {
       const confirmed = await uploadSingleCaptureConfirmed(
         newPhoto,
         syncPrefs.serverUrl,
         syncPrefs.bearerToken,
-      ).catch(() => false);
+      ).catch(() => ({ ok: false }));
 
-      if (confirmed) {
+      if (confirmed.ok) {
         setCaptures((prev) =>
           prev.map((c) => (c.id === newPhoto.id ? { ...c, syncStatus: 'synced' } : c)),
         );
@@ -1255,6 +1351,10 @@ const LoadedObturaProvider: React.FC<{
     },
     [],
   );
+
+  const applyRawAdjustmentsPatch = useCallback((patch: Partial<RawAdjustments>) => {
+    setRawStudioAdjustments((prev) => clampRawAdjustments({ ...prev, ...patch }));
+  }, []);
 
   const resetRawStudioToRecipe = useCallback(
     (recipeId?: string) => {
@@ -1316,6 +1416,19 @@ const LoadedObturaProvider: React.FC<{
     [activeRecipeId],
   );
 
+  const selectRawStudioPhoto = useCallback(
+    (photoId: string | null) => {
+      setRawStudioPhotoId(photoId);
+      if (!photoId) return;
+      const found = captures.find((c) => c.id === photoId);
+      if (!found) return;
+      setActiveSceneId(found.sceneId);
+      setActiveRecipeId(found.recipeId);
+      setRawStudioAdjustments({ ...found.adjustmentsSnapshot });
+    },
+    [captures],
+  );
+
   const openPhotoInRawStudio = useCallback(
     (photoId: string) => {
       if (isSecureLockScreen) {
@@ -1334,6 +1447,220 @@ const LoadedObturaProvider: React.FC<{
       setActiveTabState('raw');
     },
     [captures, isSecureLockScreen, showToast],
+  );
+
+  const savePhotoEdits = useCallback(
+    async (
+      photoId: string,
+      adjustments: RawAdjustments,
+      recipeOverride?: FilmRecipe,
+    ): Promise<CapturedPhoto | null> => {
+      const target = captures.find((c) => c.id === photoId);
+      if (!target) {
+        showToast('Selecione uma foto do Rolo para salvar a edição.', 'crimson');
+        return null;
+      }
+      const clamped = clampRawAdjustments(adjustments);
+      const recipe = recipeOverride ?? activeRecipe;
+      const sourceUri = target.originalFileUri ?? target.localFileUri;
+      let rendered: Awaited<ReturnType<typeof renderEditedPhoto>> = null;
+
+      if (sourceUri && !isDemoOrSimulatorRuntime()) {
+        try {
+          rendered = await renderEditedPhoto(
+            sourceUri,
+            JSON.stringify({ adjustments: clamped }),
+            'save',
+            true,
+          );
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : 'erro ao renderizar';
+          showToast(`Falha ao salvar edição: ${msg}`, 'crimson');
+          return null;
+        }
+      }
+
+      const nowIso = new Date().toISOString();
+      const updated: CapturedPhoto = {
+        ...target,
+        originalFileUri: target.originalFileUri ?? target.localFileUri,
+        localFileUri: rendered?.uri ?? target.localFileUri,
+        width: rendered?.width ?? target.width,
+        height: rendered?.height ?? target.height,
+        jpegSizeBytes: rendered?.sizeBytes ?? target.jpegSizeBytes,
+        sha256:
+          rendered?.sha256 ??
+          sha256HexString(`${target.id}-${nowIso}-${JSON.stringify(clamped)}`),
+        recipeId: recipe.id,
+        recipeName: recipe.name,
+        recipeShortCode: recipe.shortCode,
+        adjustmentsSnapshot: { ...clamped },
+        lumaHistogram: rendered?.lumaHistogram ?? target.lumaHistogram,
+        redHistogram: rendered?.redHistogram ?? target.redHistogram,
+        greenHistogram: rendered?.greenHistogram ?? target.greenHistogram,
+        blueHistogram: rendered?.blueHistogram ?? target.blueHistogram,
+        clippedHighlightsPct: rendered?.clippedHighlightsPct ?? target.clippedHighlightsPct,
+        crushedShadowsPct: rendered?.crushedShadowsPct ?? target.crushedShadowsPct,
+        editedAtIso: nowIso,
+        syncStatus: syncPrefs.connected && syncPrefs.autoSyncEnabled ? 'queued' : 'local-only',
+      };
+
+      setCaptures((prev) => prev.map((c) => (c.id === photoId ? updated : c)));
+      triggerMechanicalHaptic('save_confirm');
+
+      if (syncPrefs.connected && syncPrefs.autoSyncEnabled && syncPrefs.serverUrl) {
+        const res = await uploadSingleCaptureConfirmed(
+          updated,
+          syncPrefs.serverUrl,
+          syncPrefs.bearerToken,
+          true,
+        ).catch(() => ({ ok: false }));
+        if (res.ok) {
+          setCaptures((prev) =>
+            prev.map((c) => (c.id === photoId ? { ...c, syncStatus: 'synced' } : c)),
+          );
+          showToast(
+            rendered?.galleryUri
+              ? 'Edição salva no Rolo, Galeria e Homelab'
+              : 'Edição salva no Rolo e Homelab',
+            'emerald',
+          );
+          return { ...updated, syncStatus: 'synced' };
+        }
+      }
+
+      showToast(
+        rendered?.galleryUri
+          ? 'Edição salva no Rolo e na Galeria (DCIM/Obtura)'
+          : 'Edição salva no Rolo',
+        'emerald',
+      );
+      return updated;
+    },
+    [captures, activeRecipe, syncPrefs, uploadSingleCaptureConfirmed, showToast],
+  );
+
+  const savePhotoEditsAsCopy = useCallback(
+    async (
+      photoId: string,
+      adjustments: RawAdjustments,
+      recipeOverride?: FilmRecipe,
+    ): Promise<CapturedPhoto | null> => {
+      const target = captures.find((c) => c.id === photoId);
+      if (!target) {
+        showToast('Selecione uma foto do Rolo para salvar uma cópia.', 'crimson');
+        return null;
+      }
+      const clamped = clampRawAdjustments(adjustments);
+      const recipe = recipeOverride ?? activeRecipe;
+      const sourceUri = target.originalFileUri ?? target.localFileUri;
+      let rendered: Awaited<ReturnType<typeof renderEditedPhoto>> = null;
+
+      if (sourceUri && !isDemoOrSimulatorRuntime()) {
+        try {
+          rendered = await renderEditedPhoto(
+            sourceUri,
+            JSON.stringify({ adjustments: clamped }),
+            'save_copy',
+            true,
+          );
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : 'erro ao renderizar';
+          showToast(`Falha ao salvar cópia: ${msg}`, 'crimson');
+          return null;
+        }
+      }
+
+      const nowIso = new Date().toISOString();
+      const copyId = `cap-${Date.now()}-edit`;
+      const baseTitle = target.title.replace(/\s*·\s*[A-Z0-9-]+$/, '');
+      const copyPhoto: CapturedPhoto = {
+        ...target,
+        id: copyId,
+        fileName: rendered?.filePath.split('/').pop() ?? `OBT_COPY_${Date.now()}.jpg`,
+        title: `${baseTitle} · ${recipe.shortCode}`,
+        originalFileUri: target.originalFileUri ?? target.localFileUri,
+        localFileUri: rendered?.uri ?? target.localFileUri,
+        width: rendered?.width ?? target.width,
+        height: rendered?.height ?? target.height,
+        jpegSizeBytes: rendered?.sizeBytes ?? target.jpegSizeBytes,
+        sha256:
+          rendered?.sha256 ??
+          sha256HexString(`${copyId}-${nowIso}-${JSON.stringify(clamped)}`),
+        recipeId: recipe.id,
+        recipeName: recipe.name,
+        recipeShortCode: recipe.shortCode,
+        adjustmentsSnapshot: { ...clamped },
+        lumaHistogram: rendered?.lumaHistogram ?? target.lumaHistogram,
+        redHistogram: rendered?.redHistogram ?? target.redHistogram,
+        greenHistogram: rendered?.greenHistogram ?? target.greenHistogram,
+        blueHistogram: rendered?.blueHistogram ?? target.blueHistogram,
+        clippedHighlightsPct: rendered?.clippedHighlightsPct ?? target.clippedHighlightsPct,
+        crushedShadowsPct: rendered?.crushedShadowsPct ?? target.crushedShadowsPct,
+        editedAtIso: nowIso,
+        syncStatus: syncPrefs.connected && syncPrefs.autoSyncEnabled ? 'queued' : 'local-only',
+      };
+
+      setCaptures((prev) => [copyPhoto, ...prev]);
+      setRawStudioPhotoId(copyPhoto.id);
+      triggerMechanicalHaptic('save_confirm');
+
+      if (syncPrefs.connected && syncPrefs.autoSyncEnabled && syncPrefs.serverUrl) {
+        const res = await uploadSingleCaptureConfirmed(
+          copyPhoto,
+          syncPrefs.serverUrl,
+          syncPrefs.bearerToken,
+          true,
+        ).catch(() => ({ ok: false }));
+        if (res.ok) {
+          setCaptures((prev) =>
+            prev.map((c) => (c.id === copyId ? { ...c, syncStatus: 'synced' } : c)),
+          );
+          showToast('Cópia editada salva no Rolo, Galeria e Homelab', 'emerald');
+          return { ...copyPhoto, syncStatus: 'synced' };
+        }
+      }
+
+      showToast(
+        rendered?.galleryUri
+          ? 'Cópia editada salva no Rolo e na Galeria'
+          : 'Cópia editada salva no Rolo',
+        'emerald',
+      );
+      return copyPhoto;
+    },
+    [captures, activeRecipe, syncPrefs, uploadSingleCaptureConfirmed, showToast],
+  );
+
+  const revertPhotoToOriginal = useCallback(
+    async (photoId: string): Promise<boolean> => {
+      const target = captures.find((c) => c.id === photoId);
+      if (!target) return false;
+      const neutralRecipe = FAMOUS_FILM_RECIPES[0];
+      const originalUri = target.originalFileUri ?? target.localFileUri;
+
+      setCaptures((prev) =>
+        prev.map((c) =>
+          c.id === photoId
+            ? {
+                ...c,
+                localFileUri: originalUri,
+                recipeId: neutralRecipe.id,
+                recipeName: neutralRecipe.name,
+                recipeShortCode: neutralRecipe.shortCode,
+                adjustmentsSnapshot: { ...DEFAULT_RAW_ADJUSTMENTS },
+                editedAtIso: undefined,
+              }
+            : c,
+        ),
+      );
+      setActiveRecipeId(neutralRecipe.id);
+      setRawStudioAdjustments({ ...DEFAULT_RAW_ADJUSTMENTS });
+      triggerMechanicalHaptic('dial_major');
+      showToast('Foto revertida ao original sem perdas', 'cyan');
+      return true;
+    },
+    [captures, showToast],
   );
 
   const updatePhotoNotes = useCallback((id: string, notes: string) => {
@@ -1514,10 +1841,14 @@ const LoadedObturaProvider: React.FC<{
   }, []);
 
   const pingCompanion = useCallback(
-    async (overrideUrl?: string, overrideToken?: string | null): Promise<boolean> => {
+    async (
+      overrideUrl?: string,
+      overrideToken?: string | null,
+      silent = false,
+    ): Promise<boolean> => {
       const targetUrl = (overrideUrl ?? syncPrefs.serverUrl).trim();
       if (!targetUrl) {
-        showToast('Informe a URL HTTPS do servidor ou use Pareamento QR v2', 'crimson');
+        if (!silent) showToast('Informe a URL HTTPS do servidor ou use Pareamento QR v2', 'crimson');
         return false;
       }
 
@@ -1556,7 +1887,7 @@ const LoadedObturaProvider: React.FC<{
           lastLatencyMs: res.latencyMs,
           bridgeStatus: bridge ?? prev.bridgeStatus,
         }));
-        showToast(`Conectado ao Companion (${res.latencyMs}ms)`, 'emerald');
+        if (!silent) showToast(`Conectado ao Companion (${res.latencyMs}ms)`, 'emerald');
         return true;
       }
 
@@ -1566,11 +1897,20 @@ const LoadedObturaProvider: React.FC<{
         lastCheckedAt: new Date().toISOString(),
         lastLatencyMs: res.latencyMs,
       }));
-      showToast(`Companion inacessível: ${res.error ?? 'sem resposta'}`, 'crimson');
+      if (!silent) showToast(`Companion inacessível: ${res.error ?? 'sem resposta'}`, 'crimson');
       return false;
     },
     [syncPrefs.serverUrl, syncPrefs.bearerToken, showToast],
   );
+
+  // Restore the paired Companion automatically on cold start without UI noise.
+  const autoReconnectTriedRef = useRef(false);
+  useEffect(() => {
+    if (autoReconnectTriedRef.current) return;
+    if (!syncPrefs.serverUrl || !syncPrefs.bearerToken) return;
+    autoReconnectTriedRef.current = true;
+    void pingCompanion(syncPrefs.serverUrl, syncPrefs.bearerToken, true);
+  }, [pingCompanion, syncPrefs.bearerToken, syncPrefs.serverUrl]);
 
   /**
    * Persists approved device token via expo-secure-store (native) or memory-only (web)
@@ -1657,12 +1997,12 @@ const LoadedObturaProvider: React.FC<{
         syncedIds.add(item.id);
         continue;
       }
-      const ok = await uploadSingleCaptureConfirmed(
+      const uploaded = await uploadSingleCaptureConfirmed(
         item,
         syncPrefs.serverUrl,
         syncPrefs.bearerToken,
-      ).catch(() => false);
-      if (ok) {
+      ).catch(() => ({ ok: false }));
+      if (uploaded.ok) {
         syncedIds.add(item.id);
       }
     }
@@ -1697,6 +2037,41 @@ const LoadedObturaProvider: React.FC<{
       showToast(`Ponte indisponível (${res.detail ?? 'offline'})`, 'crimson');
     }
   }, [syncPrefs, showToast]);
+
+  const analyzePhotoOnCompanion = useCallback(
+    async (photoId: string): Promise<CompanionCaptureAnalysis> => {
+      const photo = captures.find((c) => c.id === photoId);
+      if (!photo) throw new Error('Foto não encontrada no rolo.');
+      if (!syncPrefs.connected || !syncPrefs.serverUrl) {
+        throw new Error('Conecte o Companion na aba Sistema para analisar.');
+      }
+      const serverUrl = syncPrefs.serverUrl;
+      try {
+        return await analyzeCaptureOnCompanion(serverUrl, syncPrefs.bearerToken, photo.id);
+      } catch (err) {
+        if (!(err instanceof CompanionApiError) || err.status !== 404) throw err;
+      }
+
+      // Demo or deduplicated captures may already live under another id on the
+      // server. Uploading once returns the canonical capture id to analyze.
+      const uploaded = await uploadSingleCaptureConfirmed(
+        photo,
+        serverUrl,
+        syncPrefs.bearerToken,
+        true,
+      ).catch(() => ({ ok: false } as { ok: boolean; captureId?: string }));
+      if (!uploaded.ok || !uploaded.captureId) {
+        throw new Error('Não foi possível enviar a foto ao Companion para análise.');
+      }
+      if (photo.syncStatus !== 'synced') {
+        setCaptures((prev) =>
+          prev.map((c) => (c.id === photo.id ? { ...c, syncStatus: 'synced' } : c)),
+        );
+      }
+      return analyzeCaptureOnCompanion(serverUrl, syncPrefs.bearerToken, uploaded.captureId);
+    },
+    [captures, syncPrefs, uploadSingleCaptureConfirmed],
+  );
 
   const toggleDefaultCameraSettings = useCallback(() => {
     openDefaultCameraSettings();
@@ -1780,11 +2155,16 @@ const LoadedObturaProvider: React.FC<{
       rawStudioAdjustments,
       setRawStudioAdjustments,
       updateRawAdjustment,
+      applyRawAdjustmentsPatch,
       resetRawStudioToRecipe,
       saveCustomRecipe,
       deleteCustomRecipe,
       rawStudioPhotoId,
+      selectRawStudioPhoto,
       openPhotoInRawStudio,
+      savePhotoEdits,
+      savePhotoEditsAsCopy,
+      revertPhotoToOriginal,
       captures,
       visibleCaptures,
       selectedPhotoId,
@@ -1806,6 +2186,7 @@ const LoadedObturaProvider: React.FC<{
       pingCompanion,
       syncQueuedCapturesNow,
       runGooglePhotosBridge,
+      analyzePhotoOnCompanion,
       defaultCameraStatus,
       toggleDefaultCameraSettings,
       hardwareShutterMode,
@@ -1851,11 +2232,16 @@ const LoadedObturaProvider: React.FC<{
       rawStudioAdjustments,
       setRawStudioAdjustments,
       updateRawAdjustment,
+      applyRawAdjustmentsPatch,
       resetRawStudioToRecipe,
       saveCustomRecipe,
       deleteCustomRecipe,
       rawStudioPhotoId,
+      selectRawStudioPhoto,
       openPhotoInRawStudio,
+      savePhotoEdits,
+      savePhotoEditsAsCopy,
+      revertPhotoToOriginal,
       captures,
       visibleCaptures,
       selectedPhotoId,
@@ -1877,6 +2263,7 @@ const LoadedObturaProvider: React.FC<{
       pingCompanion,
       syncQueuedCapturesNow,
       runGooglePhotosBridge,
+      analyzePhotoOnCompanion,
       defaultCameraStatus,
       toggleDefaultCameraSettings,
       hardwareShutterMode,

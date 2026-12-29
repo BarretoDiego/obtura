@@ -10,7 +10,7 @@
     "android": "expo run:android",
     "demo": "EXPO_PUBLIC_DEMO_MODE=1 expo start --web",
     "typecheck": "tsc --noEmit",
-    "test": "node --test src/sync/pairing.test.ts src/learning/learning.test.ts src/raw/raw.test.ts modules/obtura-camera/src/obtura-camera.test.ts modules/obtura-system/src/obtura-system.test.ts",
+    "test": "node --test src/camera/viewfinderExperience.test.ts src/sync/pairing.test.ts src/sync/companionAnalysis.test.ts src/learning/learning.test.ts src/learning/spotGuides.test.ts src/raw/raw.test.ts modules/obtura-camera/src/obtura-camera.test.ts modules/obtura-system/src/obtura-system.test.ts",
     "ios": "expo run:ios"
   },
   "dependencies": {
@@ -28,6 +28,8 @@
     "react-dom": "19.0.0",
     "react-native": "0.79.2",
     "react-native-safe-area-context": "5.4.0",
+    "react-native-svg": "15.11.2",
+    "react-native-url-polyfill": "2.0.0",
     "react-native-web": "^0.20.0"
   },
   "devDependencies": {

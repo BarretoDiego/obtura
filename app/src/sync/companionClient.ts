@@ -25,15 +25,10 @@ export interface CompanionManifest {
 }
 
 export interface BridgeStatusResponse {
-  revelaInboxPath?: string;
-  revelaEnabled?: boolean;
-  revelaSyncedCount?: number;
-  googlePhotosEnabled?: boolean;
-  googlePhotosMode?: string;
-  googlePhotosLastRunAt?: string | null;
-  googlePhotosUploadedCount?: number;
-  pendingCount?: number;
-  statusMessage?: string;
+  mode: string;
+  pendingCount: number;
+  syncedCount: number;
+  recentRuns: { message: string; processedCount: number }[];
 }
 
 /**
@@ -71,6 +66,30 @@ export interface CompanionCaptureUploadPayload {
   secondaryContentType?: 'image/jpeg' | 'image/png';
   secondaryBase64?: string;
   rawBase64?: string;
+  metadata?: {
+    cameraMake: string;
+    cameraModel: string;
+    lensModel: string;
+    megapixels: number;
+    bitDepth: string;
+    colorSpace: string;
+    oisActive: boolean;
+    hardwareLevel: string;
+    physicalFocalMm: number;
+    ev100: number;
+    latitude?: number;
+    longitude?: number;
+    altitudeMeters?: number;
+    city: string;
+    neighborhood: string;
+    spotId?: string;
+    spotName?: string;
+    clippedHighlightsPct: number;
+    crushedShadowsPct: number;
+    focusSharpnessScore: number;
+    keywords: string[];
+    fieldNotes: string;
+  };
 }
 
 export interface SyncCheckResult {
@@ -82,6 +101,54 @@ export interface SyncUploadResult {
   ok: boolean;
   status: number;
   error?: string;
+  captureId?: string;
+}
+
+export interface CompanionImageStats {
+  width: number;
+  height: number;
+  meanLuma: number;
+  meanR: number;
+  meanG: number;
+  meanB: number;
+  lumaStdDev: number;
+  contrast: number;
+  lumaP05: number;
+  lumaP95: number;
+  highlightClippingPct: number;
+  shadowCrushingPct: number;
+  saturation: number;
+  sharpness: number;
+  sharpnessScore: number;
+  noise: number;
+  colorCast: string;
+  colorCastStrength: number;
+  estimatedTempK: number;
+  lumaHistogram: number[];
+}
+
+export interface CompanionCaptureAnalysis {
+  captureId: string;
+  score: number;
+  verdict: string;
+  strengths: string[];
+  improvements: string[];
+  quickTips: string[];
+  suggestedAdjustments?: Record<string, unknown>;
+  imageStats: CompanionImageStats;
+  elapsedMs: number;
+}
+
+export class CompanionApiError extends Error {
+  status: number;
+  code?: string;
+
+  constructor(status: number, message: string, code?: string) {
+    super(message);
+    this.name = 'CompanionApiError';
+    this.status = status;
+    this.code = code;
+  }
 }
 
 export interface CompanionConnectionCheck {
@@ -290,10 +357,18 @@ export async function uploadCaptureToCompanion(
       12_000,
     );
     const ok = resp.status === 200 || resp.status === 201;
+    let captureId: string | undefined;
+    if (ok) {
+      const body = (await resp.json().catch(() => null)) as
+        | { capture?: { id?: string } }
+        | null;
+      if (typeof body?.capture?.id === 'string') captureId = body.capture.id;
+    }
     return {
       ok,
       status: resp.status,
       error: ok ? undefined : `HTTP ${resp.status}`,
+      captureId,
     };
   } catch (err) {
     return {
@@ -302,6 +377,39 @@ export async function uploadCaptureToCompanion(
       error: err instanceof Error ? err.message : 'Falha de rede no upload',
     };
   }
+}
+
+/**
+ * Runs the Companion's fast local photographic analysis on an already stored capture.
+ * Returns actionable suggestions plus real image statistics, without modifying the photo.
+ */
+export async function analyzeCaptureOnCompanion(
+  serverUrl: string,
+  token: string | null | undefined,
+  captureId: string,
+): Promise<CompanionCaptureAnalysis> {
+  assertFetchRouteTlsSafe(serverUrl);
+  const base = normalizeServerUrl(serverUrl);
+  const resp = await fetchWithTimeout(
+    `${base}/v1/captures/${encodeURIComponent(captureId)}/analyze`,
+    {
+      method: 'POST',
+      headers: buildHeaders(token, { 'Content-Type': 'application/json' }),
+      body: '{}',
+    },
+    8000,
+  );
+  if (!resp.ok) {
+    const body = (await resp.json().catch(() => null)) as
+      | { message?: string; error?: string }
+      | null;
+    throw new CompanionApiError(
+      resp.status,
+      body?.message ?? `HTTP ${resp.status}`,
+      body?.error,
+    );
+  }
+  return (await resp.json()) as CompanionCaptureAnalysis;
 }
 
 export async function fetchCompanionRecipes(

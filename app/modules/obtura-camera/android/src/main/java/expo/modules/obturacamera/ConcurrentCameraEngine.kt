@@ -136,7 +136,7 @@ class ConcurrentCameraEngine(
    * Captures still photo(s): supports Single JPEG, RAW DNG, RAW+JPEG, AEB Exposure Bracketing
    * (`-1EV/0/+1EV`, `-2EV/0/+2EV`), and synchronized Dual/Concurrent capture!
    */
-  fun capturePhoto(): List<RawDngCapture.CapturedItem> {
+  fun capturePhoto(displayRotation: Int): List<RawDngCapture.CapturedItem> {
     val groupId = UUID.randomUUID().toString()
     val settings = currentSettings
     val expectJpeg = settings.captureFormat == "jpeg" || settings.captureFormat == "raw_plus_jpeg"
@@ -155,11 +155,13 @@ class ConcurrentCameraEngine(
       throw IllegalStateException("No capture surfaces configured")
     }
 
+    val primaryOrientation = imageOrientationDegrees(pChars, displayRotation)
     val primaryRequests = controller.buildStillCaptureRequests(
       cameraDevice = pDevice,
       captureTargets = primaryTargets,
       settings = settings,
       characteristics = pChars,
+      jpegOrientation = primaryOrientation,
     )
 
     val evOffsets = primaryRequests.map { it.first }
@@ -176,6 +178,7 @@ class ConcurrentCameraEngine(
       evOffsets = evOffsets,
       kelvin = settings.whiteBalanceKelvin,
       groupId = groupId,
+      orientationDegrees = primaryOrientation,
     )
 
     // Optional synchronized secondary capture (independent concurrent device OR logical substream)
@@ -201,6 +204,7 @@ class ConcurrentCameraEngine(
           captureTargets = sTargets,
           settings = settings.copy(bracketingMode = "off", captureFormat = "jpeg"),
           characteristics = sChars,
+          jpegOrientation = imageOrientationDegrees(sChars, displayRotation),
         ).first().second
 
         val sTrackerRef = secondaryTracker

@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Image,
   Platform,
@@ -11,6 +11,17 @@ import {
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 
+import {
+  addLaunchIntentListener,
+  getLaunchCameraIntent,
+  triggerMechanicalHaptic,
+} from './modules/obtura-system/src/index';
+import { useViewfinderLevel } from './src/camera/useViewfinderLevel';
+import { usesLandscapeLayout } from './src/camera/viewfinderExperience';
+import {
+  DockHardwareIcon,
+  MachinedChassisBackdrop,
+} from './src/components/TactileMaterials';
 import { AcademyScreen } from './src/screens/AcademyScreen';
 import { CameraScreen } from './src/screens/CameraScreen';
 import { RawStudioScreen } from './src/screens/RawStudioScreen';
@@ -18,15 +29,16 @@ import { RollScreen } from './src/screens/RollScreen';
 import { SyncScreen } from './src/screens/SyncScreen';
 import { ObturaProvider, useObtura } from './src/state/store';
 import type { AppTab } from './src/state/types';
+import { parsePairingUri } from './src/sync/pairing';
 import { BRAND_ICON } from './src/theme/assets';
 import { COLORS, RADIUS, TABULAR_NUMS } from './src/theme/tokens';
 
-const NAV_TABS: { id: AppTab; label: string; glyph: string }[] = [
-  { id: 'camera', label: 'Visor', glyph: '◎' },
-  { id: 'raw', label: 'Lab RAW', glyph: '◈' },
-  { id: 'academy', label: 'Academia', glyph: '△' },
-  { id: 'roll', label: 'Rolo', glyph: '▤' },
-  { id: 'sync', label: 'Sistema', glyph: '⬡' },
+const NAV_TABS: { id: AppTab; label: string }[] = [
+  { id: 'camera', label: 'Visor' },
+  { id: 'raw', label: 'Lab' },
+  { id: 'academy', label: 'Academia' },
+  { id: 'roll', label: 'Rolo' },
+  { id: 'sync', label: 'Sistema' },
 ];
 
 const ObturaShell: React.FC = () => {
@@ -37,24 +49,51 @@ const ObturaShell: React.FC = () => {
     desktopViewportMode,
     setDesktopViewportMode,
     toast,
-    visibleCaptures,
     syncPrefs,
-    activeRecipe,
   } = useObtura();
-  const { width } = useWindowDimensions();
+  const { width, height } = useWindowDimensions();
   const isWideWeb = Platform.OS === 'web' && width >= 900;
+  const landscape = usesLandscapeLayout(width, height, isWideWeb && desktopViewportMode === 's24-frame');
+  const [viewfinderLevel, selectViewfinderLevel] = useViewfinderLevel();
+  const [pairingUri, setPairingUri] = useState<string>();
+
+  useEffect(() => {
+    if (Platform.OS !== 'android' || isSecureLockScreen) return;
+    const handleLaunchIntent = (intent: { rawUri?: string | null }) => {
+      const uri = intent.rawUri;
+      if (!uri?.startsWith('obtura://pair?')) return;
+      try {
+        parsePairingUri(uri);
+        setPairingUri(uri);
+        setActiveTab('sync');
+      } catch {
+        // Leave the current screen in place for an invalid link.
+      }
+    };
+    handleLaunchIntent(getLaunchCameraIntent());
+    return addLaunchIntentListener(handleLaunchIntent);
+  }, [isSecureLockScreen, setActiveTab]);
 
   const visibleTabs = isSecureLockScreen
     ? NAV_TABS.filter((t) => t.id === 'camera' || t.id === 'roll')
     : NAV_TABS;
 
+  const screen = isSecureLockScreen && activeTab !== 'camera' && activeTab !== 'roll'
+    ? 'camera'
+    : activeTab;
+
+  const showBrandBar = isWideWeb || (screen !== 'camera' && !landscape);
+
   const renderScreen = () => {
-    if (isSecureLockScreen && activeTab !== 'camera' && activeTab !== 'roll') {
-      return <CameraScreen />;
-    }
-    switch (activeTab) {
+    switch (screen) {
       case 'camera':
-        return <CameraScreen />;
+        return (
+          <CameraScreen
+            landscape={landscape}
+            level={isSecureLockScreen ? 'essential' : viewfinderLevel}
+            onSelectLevel={selectViewfinderLevel}
+          />
+        );
       case 'raw':
         return <RawStudioScreen />;
       case 'academy':
@@ -62,7 +101,7 @@ const ObturaShell: React.FC = () => {
       case 'roll':
         return <RollScreen />;
       case 'sync':
-        return <SyncScreen />;
+        return <SyncScreen initialPairingUri={pairingUri} />;
     }
   };
 
@@ -73,25 +112,39 @@ const ObturaShell: React.FC = () => {
         isWideWeb && desktopViewportMode === 's24-frame' && styles.s24Chassis,
         isWideWeb && desktopViewportMode === 'darkroom-wide' && styles.darkroomWide,
       ]}
-      edges={['top', 'bottom']}
+      edges={['top', 'right', 'bottom', 'left']}
     >
-      {/* Top Industrial Brand Strip (Compact on Mobile, Rich on Wide Darkroom) */}
+      {/* Minimal brand strip; the camera screen keeps the full viewfinder */}
+      {showBrandBar && (
       <View style={styles.brandBar}>
+        <MachinedChassisBackdrop variant="anodized" topHighlight={false} />
         <View style={styles.brandLeft}>
           <Image source={BRAND_ICON} style={styles.brandLogo} />
           <View>
             <View style={styles.brandTitleRow}>
               <Text style={styles.brandTitle}>OBTURA</Text>
-              <Text style={styles.brandTag}>PRO · S24</Text>
             </View>
-            <Text style={styles.brandSub}>
-              {activeRecipe.shortCode} · {visibleCaptures.length} fotos ·{' '}
-              {isSecureLockScreen
-                ? 'Sessão Bloqueada'
-                : syncPrefs.connected
-                  ? 'Homelab OK'
-                  : 'Offline/Demo'}
-            </Text>
+            <View style={styles.brandSubRow}>
+              <View
+                style={[
+                  styles.brandLed,
+                  {
+                    backgroundColor: isSecureLockScreen
+                      ? COLORS.crimson
+                      : syncPrefs.connected
+                        ? COLORS.emerald
+                        : COLORS.amber,
+                  },
+                ]}
+              />
+              <Text style={styles.brandSub}>
+                {isSecureLockScreen
+                  ? 'Tela bloqueada'
+                  : syncPrefs.connected
+                    ? 'Homelab conectado'
+                    : 'Offline local'}
+              </Text>
+            </View>
           </View>
         </View>
 
@@ -132,18 +185,46 @@ const ObturaShell: React.FC = () => {
           </View>
         )}
       </View>
+      )}
 
       {/* Secure Lockscreen Banner */}
       {isSecureLockScreen && (
         <View style={styles.lockBanner}>
           <Text style={styles.lockBannerText}>
-            🔒 Desbloqueie o aparelho para acessar o rolo completo e configurações
+            Tela bloqueada · desbloqueie para acessar o rolo e ajustes
           </Text>
         </View>
       )}
 
-      {/* Main Active Screen */}
-      <View style={styles.screenHost}>{renderScreen()}</View>
+      <View style={[styles.screenFrame, landscape && styles.screenFrameLandscape]}>
+        <View style={styles.screenHost}>{renderScreen()}</View>
+        <View style={landscape ? styles.tabRail : styles.tabBar} accessibilityRole="tablist">
+          <MachinedChassisBackdrop variant="dock" topHighlight={!landscape} />
+          {visibleTabs.map((tab) => {
+            const active = screen === tab.id;
+            return (
+              <Pressable
+                key={tab.id}
+                onPress={() => {
+                  if (screen !== tab.id) {
+                    triggerMechanicalHaptic('dial_tick');
+                  }
+                  setActiveTab(tab.id);
+                }}
+                accessibilityRole="tab"
+                accessibilityState={{ selected: active }}
+                style={[styles.tabBtn, active && styles.tabBtnActive]}
+              >
+                {active && !landscape && <View style={styles.tabActiveHairline} />}
+                <DockHardwareIcon tab={tab.id} active={active} />
+                <Text style={[styles.tabLabel, active && styles.tabLabelActive]}>
+                  {isSecureLockScreen && tab.id === 'roll' ? 'Sessão' : tab.label}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </View>
+      </View>
 
       {/* Toast Notification Pill */}
       {toast && (
@@ -151,6 +232,7 @@ const ObturaShell: React.FC = () => {
           pointerEvents="none"
           style={[
             styles.toastPill,
+            landscape && styles.toastLandscape,
             {
               borderColor:
                 toast.tone === 'emerald'
@@ -182,28 +264,6 @@ const ObturaShell: React.FC = () => {
         </View>
       )}
 
-      {/* Bottom Precision Navigation Bar */}
-      <View style={styles.tabBar}>
-        {visibleTabs.map((tab) => {
-          const active = activeTab === tab.id;
-          return (
-            <Pressable
-              key={tab.id}
-              onPress={() => setActiveTab(tab.id)}
-              accessibilityRole="tab"
-              accessibilityState={{ selected: active }}
-              style={[styles.tabBtn, active && styles.tabBtnActive]}
-            >
-              <Text style={[styles.tabGlyph, active && styles.tabGlyphActive]}>
-                {tab.glyph}
-              </Text>
-              <Text style={[styles.tabLabel, active && styles.tabLabelActive]}>
-                {isSecureLockScreen && tab.id === 'roll' ? 'Sessão' : tab.label}
-              </Text>
-            </Pressable>
-          );
-        })}
-      </View>
     </SafeAreaView>
   );
 
@@ -286,6 +346,8 @@ const styles = StyleSheet.create({
     borderBottomColor: COLORS.borderHairline,
     paddingHorizontal: 12,
     paddingVertical: 7,
+    overflow: 'hidden',
+    position: 'relative',
   },
   brandLeft: {
     flexDirection: 'row',
@@ -310,19 +372,20 @@ const styles = StyleSheet.create({
     fontWeight: '900',
     letterSpacing: 1.8,
   },
-  brandTag: {
-    color: COLORS.amber,
-    backgroundColor: COLORS.amberSoft,
-    fontSize: 8,
-    fontWeight: '800',
-    paddingHorizontal: 5,
-    paddingVertical: 1,
-    borderRadius: 4,
-    ...TABULAR_NUMS,
+  brandSubRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    marginTop: 1,
+  },
+  brandLed: {
+    width: 5.5,
+    height: 5.5,
+    borderRadius: 3,
   },
   brandSub: {
-    color: COLORS.textMuted,
-    fontSize: 9,
+    color: COLORS.textSecondary,
+    fontSize: 9.5,
     ...TABULAR_NUMS,
   },
   shellToggleRow: {
@@ -353,6 +416,15 @@ const styles = StyleSheet.create({
   },
   screenHost: {
     flex: 1,
+    minHeight: 0,
+    minWidth: 0,
+  },
+  screenFrame: {
+    flex: 1,
+    minHeight: 0,
+  },
+  screenFrameLandscape: {
+    flexDirection: 'row-reverse',
   },
   lockBanner: {
     backgroundColor: COLORS.crimsonSoft,
@@ -388,6 +460,9 @@ const styles = StyleSheet.create({
     height: 7,
     borderRadius: 4,
   },
+  toastLandscape: {
+    bottom: 12,
+  },
   toastText: {
     color: COLORS.textPrimary,
     fontSize: 11,
@@ -397,34 +472,53 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     backgroundColor: '#0C0E12',
     borderTopWidth: 1,
-    borderTopColor: COLORS.borderHairline,
+    borderTopColor: COLORS.borderStrong,
     paddingHorizontal: 6,
     paddingVertical: 6,
     gap: 4,
+    overflow: 'hidden',
+    position: 'relative',
+  },
+  tabRail: {
+    width: 64,
+    backgroundColor: '#0C0E12',
+    borderRightWidth: 1,
+    borderRightColor: COLORS.borderStrong,
+    padding: 4,
+    gap: 3,
+    overflow: 'hidden',
+    position: 'relative',
   },
   tabBtn: {
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: 5,
+    paddingVertical: 6,
     borderRadius: RADIUS.sm,
-    gap: 2,
+    borderWidth: 1,
+    borderColor: 'transparent',
+    gap: 3,
+    position: 'relative',
   },
   tabBtnActive: {
-    backgroundColor: 'rgba(245, 166, 35, 0.13)',
+    backgroundColor: 'rgba(9, 11, 15, 0.72)',
+    borderColor: 'rgba(245, 166, 35, 0.36)',
+    borderTopColor: 'rgba(0, 0, 0, 0.85)',
+    borderBottomColor: 'rgba(255, 255, 255, 0.16)',
   },
-  tabGlyph: {
-    color: COLORS.textMuted,
-    fontSize: 14,
-    fontWeight: '700',
-  },
-  tabGlyphActive: {
-    color: COLORS.amber,
+  tabActiveHairline: {
+    position: 'absolute',
+    top: 1,
+    width: 24,
+    height: 2.2,
+    borderRadius: 2,
+    backgroundColor: COLORS.amber,
   },
   tabLabel: {
-    color: COLORS.textMuted,
-    fontSize: 10,
+    color: COLORS.textSecondary,
+    fontSize: 9.5,
     fontWeight: '700',
+    letterSpacing: 0.3,
   },
   tabLabelActive: {
     color: COLORS.amber,
