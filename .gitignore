@@ -18,3 +18,11 @@ app/ios/build/
 
 .cxx/
 .gradle/
+macos/dist/
+macos/build/
+macos/*.log
+
+# macOS native app build output
+/macos/dist/
+/macos/build/
+macos/.build.lock/

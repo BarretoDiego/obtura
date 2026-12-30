@@ -417,7 +417,7 @@ impl Store {
                     }
                 }
                 if let Some(ref sf) = style_f {
-                    if rec.style_category.to_ascii_lowercase() != *sf {
+                    if !matches_style(rec, sf) {
                         return false;
                     }
                 }
@@ -1449,6 +1449,26 @@ impl Store {
     }
 }
 
+fn normalize_style(value: &str) -> &str {
+    match value {
+        "noturna" | "night" | "noite" => "night",
+        "rua" | "street" => "street",
+        "arquitetura" | "architecture" => "architecture",
+        "trilha" | "trilhas" | "trail" => "trail",
+        "praia" | "beach" => "beach",
+        other => other,
+    }
+}
+
+fn matches_style(rec: &CaptureRecord, filter: &str) -> bool {
+    let current = rec.style_category.trim().to_ascii_lowercase();
+    let wanted = filter.trim().to_ascii_lowercase();
+    if current == wanted {
+        return true;
+    }
+    normalize_style(&current) == normalize_style(&wanted)
+}
+
 fn matches_lens(rec: &CaptureRecord, filter: &str) -> bool {
     let lid = rec.lens_id.to_ascii_lowercase();
     if lid == filter {
@@ -1464,5 +1484,22 @@ fn matches_lens(rec: &CaptureRecord, filter: &str) -> bool {
         }
         "dual" => rec.has_secondary,
         _ => lid.contains(filter),
+    }
+}
+
+
+#[cfg(test)]
+mod style_filter_tests {
+    use super::normalize_style;
+
+    #[test]
+    fn style_filter_normalizes_aliases() {
+        assert_eq!(normalize_style("noturna"), "night");
+        assert_eq!(normalize_style("night"), "night");
+        assert_eq!(normalize_style("rua"), "street");
+        assert_eq!(normalize_style("arquitetura"), "architecture");
+        assert_eq!(normalize_style("trilhas"), "trail");
+        assert_eq!(normalize_style("praia"), "beach");
+        assert_eq!(normalize_style("outro"), "outro");
     }
 }

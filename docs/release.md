@@ -4,7 +4,11 @@ O repositório público do Obtura gera APK Android ARM64 e Companion Linux pela 
 
 ## Releases públicas no GitHub
 
-Além dos artefatos de CI, cada release publica `obtura-android-arm64.apk`, `obtura-linux-amd64.tar.gz`, `obtura-macos-arm64.tar.gz` e `SHA256SUMS`. Os pacotes do Companion contêm `obtura-server`, `web/`, `run.sh`, `LEIA-ME.md`, `LICENSE` e `THIRD-PARTY-NOTICES.md`. O `run.sh` aponta `OBTURA_WEB_DIR` para o `web/` do pacote e inicia o servidor em `127.0.0.1:4600`. O APK público é assinado com a chave de desenvolvimento do Gradle; quem for distribuir por loja ou canal próprio deve assinar com a própria chave.
+Além dos artefatos de CI, cada release publica `obtura-android-arm64.apk`, `obtura-linux-amd64.tar.gz`, `obtura-macos-arm64.tar.gz`, `obtura-macos-arm64.dmg` (app nativo macOS) e `SHA256SUMS`. Os pacotes do Companion headless contêm `obtura-server`, `web/`, `run.sh`, `LEIA-ME.md`, `LICENSE` e `THIRD-PARTY-NOTICES.md`. O `run.sh` aponta `OBTURA_WEB_DIR` para o `web/` do pacote e inicia o servidor em `127.0.0.1:4600`.
+
+O `Obtura.app` nativo é gerado por `cd macos && ./build.sh`: compila SwiftUI + AppKit, embute `obtura-server`, `web/`, ícone e licenças, executa `--selftest` (79 checagens de modelos, API, formatação e QR) e empacota `Obtura-<versão>.zip`, `Obtura-<versão>.dmg` e `obtura-macos-arm64.dmg`. O app conversa com `127.0.0.1:4600` (serviço existente ou servidor embutido iniciado sob demanda com dados em `~/Library/Application Support/Obtura/data`). No build de CI, use `./build.sh --ci` para compilar e rodar o selftest sem empacotar DMG.
+
+O APK público é assinado com a chave de desenvolvimento do Gradle; quem for distribuir por loja ou canal próprio deve assinar com a própria chave.
 
 ## OTA na malha
 

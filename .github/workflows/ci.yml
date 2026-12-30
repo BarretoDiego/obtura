@@ -53,3 +53,20 @@ jobs:
           name: obtura-android-qa-arm64
           path: app/android/app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
+
+  macos-native:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Compilar Companion para macOS
+        run: cargo build --release --locked --manifest-path server/Cargo.toml
+      - name: Compilar e testar Obtura.app nativo
+        run: bash macos/build.sh --ci
+      - name: Empacotar app para inspeção
+        run: ditto -c -k --keepParent macos/dist/Obtura.app macos/dist/Obtura-ci.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: obtura-macos-app
+          path: macos/dist/Obtura-ci.zip
+          if-no-files-found: error

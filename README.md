@@ -17,6 +17,7 @@ apps/obtura/
 │       ├── components/          # Visor Ótico, Roda Mecânica Tátil, Histograma SVG, Widgets 3D
 │       └── screens/             # Visor Pro · Lab RAW · Academia & Atlas · Rolo & Metadados · Sistema & Sync
 ├── server/                      # Companion Server + Motor RAW nativo em Rust (axum + selfstream-kit)
+├── macos/                       # Obtura.app nativo para macOS (SwiftUI + AppKit, Companion Rust embutido)
 ├── web/                         # Darkroom Desktop Companion Web PWA (Mesa de Luz SSE + Motor RAW Rust)
 ├── deploy/                      # tailscale-serve.sh (:8600 -> 127.0.0.1:4600) e Caddyfile Headscale
 └── docs/ui-study.md             # Estudo de interfaces e ergonomia (Leica / Halide / Ricoh GR)
@@ -57,7 +58,15 @@ O Obtura é open source sob [GNU AGPL-3.0-or-later](LICENSE), parte do [SelfStre
 
 O APK ARM64 é voltado para Android 11 ou superior. As builds de QA/release do GitHub usam a assinatura de desenvolvimento do Gradle (chave de debug); para distribuir por conta própria, gere e guarde sua própria chave de release.
 
-### Companion (Linux x64 e macOS arm64)
+### macOS (app nativo)
+
+Baixe `obtura-macos-arm64.dmg` (ou `Obtura-0.1.0.dmg`) na página de releases e arraste o `Obtura.app` para Aplicativos. O app é **nativo** (SwiftUI + AppKit), sem webview/Chrome, e já inclui o Companion e o Motor RAW em Rust:
+
+- Interface nativa com Mesa de Luz, filtros, histograma, análise fotográfica, laboratório RAW com receitas, desfoque por profundidade, metadados, exportação e Pareamento v2 com QR real.
+- Ao abrir, usa o Companion em `127.0.0.1:4600`; se ele não estiver ativo, inicia o `obtura-server` embutido com os dados em `~/Library/Application Support/Obtura/data`.
+- Para compilar localmente: `cd macos && ./build.sh --install`.
+
+### Companion (Linux x64 e macOS arm64 em modo headless)
 
 Baixe `obtura-linux-amd64.tar.gz` ou `obtura-macos-arm64.tar.gz` na página de releases, extraia e execute:
 
@@ -67,7 +76,7 @@ cd obtura-companion
 ./run.sh                              # sobe o Companion em http://127.0.0.1:4600
 ```
 
-O script `run.sh` define `OBTURA_WEB_DIR=./web` e inicia o motor RAW + Darkroom. Para testar com capturas sintéticas, rode `DEMO_MODE=1 ./run.sh`. Para publicar exclusivamente na sua malha, use `deploy/tailscale-serve.sh` (porta Tailnet `8600` → `127.0.0.1:4600`) e informe `OBTURA_PUBLIC_URLS` com a origem HTTPS para o QR de pareamento.
+O script `run.sh` define `OBTURA_WEB_DIR=./web` e inicia o motor RAW + Darkroom Web (útil para Linux ou servidores sem interface gráfica). Para testar com capturas sintéticas, rode `DEMO_MODE=1 ./run.sh`. Para publicar exclusivamente na sua malha, use `deploy/tailscale-serve.sh` (porta Tailnet `8600` → `127.0.0.1:4600`) e informe `OBTURA_PUBLIC_URLS` com a origem HTTPS para o QR de pareamento.
 
 ## Desenvolvimento e Testes
 
@@ -90,7 +99,17 @@ npx expo prebuild --platform android
 npx expo run:android
 ```
 
-### 3. Publicação Privada na Tailnet
+### 3. App nativo macOS (SwiftUI + Companion Rust)
+
+```bash
+cd macos
+./build.sh --ci        # compila, roda o selftest (79 checagens) e valida o bundle
+./build.sh --install   # gera ZIP/DMG em macos/dist e instala em /Applications/SelfStream Hub/Obtura.app
+```
+
+O `build.sh` compila o Companion Rust em release quando necessário, compila o app Swift, gera o ícone a partir de `app/assets/brand/icon.png`, embute `obtura-server`, `web/` e as licenças, assina ad-hoc, roda `--selftest` e empacota `.zip` e `.dmg`.
+
+### 4. Publicação Privada na Tailnet
 ```bash
 ./deploy/tailscale-serve.sh --print-url
 ./deploy/tailscale-serve.sh
